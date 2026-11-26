@@ -588,67 +588,115 @@ async def help_cmd(client: Client, message: Message):
     )
     await asyncio.sleep(600)
 
-@Bot.on_message(filters.command('settings') & filters.private)
+#==================================================================================##
+# COMBINED SETTINGS PANEL  (/settings)
+#==================================================================================##
+
+async def build_settings_panel(client, message=None, query=None):
+    """Build the combined settings text + keyboard. Reused by command and refresh."""
+
+    # ---- Gather all state ----
+    total_channels   = len(await db.show_channels())
+    total_admins     = len(await db.get_all_admins())
+    total_banned     = len(await db.get_ban_users())
+    fsub_stats       = await db.get_fsub_stats()
+
+    auto_delete_on   = await db.get_auto_delete_status()
+    auto_delete_time = await db.get_del_timer()
+    protect_on       = await db.get_protect_content()
+    hide_caption     = await db.get_hide_caption()
+    button_on        = await db.get_button_status()
+    button_data      = await db.get_button()
+    shortner_on      = await db.get_shortner_status()
+    verify_on        = await db.verification_status()
+    verify_time      = await db.get_verify_expire()
+    caption_text     = await db.get_custom_caption() or "— not set —"
+    tutorial         = await db.get_tutorial()
+
+    def mark(b): return "✅" if b else "❌"
+
+    text = f"""<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs Pᴀɴᴇʟ</b>
+
+<blockquote expandable><b>📊 Sᴛᴀᴛs
+» Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟs : <code>{total_channels}</code>  (enabled: {fsub_stats['enabled']})
+» Aᴅᴍɪɴs : <code>{total_admins}</code>
+» Bᴀɴɴᴇᴅ Usᴇʀs : <code>{total_banned}</code>
+
+🛡 Fɪʟᴇ Sᴇᴛᴛɪɴɢs
+» Pʀᴏᴛᴇᴄᴛ Cᴏɴᴛᴇɴᴛ : {mark(protect_on)}
+» Hɪᴅᴇ Cᴀᴘᴛɪᴏɴ : {mark(hide_caption)}
+» Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ : {mark(button_on)}
+» Sʜᴏʀᴛᴇɴᴇʀ : {mark(shortner_on)}
+» Vᴇʀɪғɪᴄᴀᴛɪᴏɴ : {mark(verify_on)}
+
+⏱ Tɪᴍᴇʀs
+» Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ : {mark(auto_delete_on)}  (<code>{auto_delete_time}s</code>)
+» Vᴇʀɪғʏ Exᴘɪʀʏ : <code>{get_exp_time(verify_time)}</code>
+
+📝 Cᴏɴᴛᴇɴᴛ
+» Cᴀᴘᴛɪᴏɴ : <code>{caption_text[:60]}{'…' if len(caption_text) > 60 else ''}</code>
+» Bᴜᴛᴛᴏɴ Tᴇxᴛ : <code>{button_data['text']}</code>
+» Bᴜᴛᴛᴏɴ URL  : <code>{button_data['url']}</code>
+» Tᴜᴛᴏʀɪᴀʟ : <code>{tutorial}</code></b></blockquote>"""
+
+    buttons = [
+        # Row 1 — file toggles
+        [
+            InlineKeyboardButton(f"🛡 Pʀᴏᴛᴇᴄᴛ: {mark(protect_on)}",
+                                 callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
+            InlineKeyboardButton(f"🙈 Hɪᴅᴇ Cᴀᴘ: {mark(hide_caption)}",
+                                 callback_data=f"toggle_hidecap_{'off' if hide_caption else 'on'}"),
+        ],
+        # Row 2 — button + shortener
+        [
+            InlineKeyboardButton(f"🔘 Bᴜᴛᴛᴏɴ: {mark(button_on)}",
+                                 callback_data=f"toggle_channel_button_{'off' if button_on else 'on'}"),
+            InlineKeyboardButton(f"🔗 Sʜᴏʀᴛ: {mark(shortner_on)}",
+                                 callback_data=f"toggle_shortner_{'off' if shortner_on else 'on'}"),
+        ],
+        # Row 3 — verification + force-sub
+        [
+            InlineKeyboardButton(f"✅ Vᴇʀɪғʏ: {mark(verify_on)}",
+                                 callback_data=f"toggle_verification_{'off' if verify_on else 'on'}"),
+            InlineKeyboardButton("📢 Fᴏʀᴄᴇ-Sᴜʙ", callback_data="fsub_back"),
+        ],
+        # Row 4 — auto-delete
+        [
+            InlineKeyboardButton(f"⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ: {mark(auto_delete_on)} ({auto_delete_time}s)",
+                                 callback_data=f"toggle_auto_delete_{'off' if auto_delete_on else 'on'}"),
+        ],
+        # Row 5-7 — set commands
+        [
+            InlineKeyboardButton("📝 Sᴇᴛ Cᴀᴘᴛɪᴏɴ",  callback_data="set_caption"),
+            InlineKeyboardButton("🔘 Sᴇᴛ Bᴜᴛᴛᴏɴ",   callback_data="set_button"),
+        ],
+        [
+            InlineKeyboardButton("🔗 Sᴇᴛ Sʜᴏʀᴛ",    callback_data="set_shtr"),
+            InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ", callback_data="set_tut"),
+        ],
+        [
+            InlineKeyboardButton("⏱ Sᴇᴛ Dᴇʟ Tɪᴍᴇ", callback_data="set_dlt_time"),
+            InlineKeyboardButton("🔐 Sᴇᴛ Vᴇʀɪғʏ Tɪᴍᴇ", callback_data="set_vry"),
+        ],
+        # Row 8 — refresh + close
+        [
+            InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ", callback_data="settings"),
+            InlineKeyboardButton("✖ Cʟᴏsᴇ",   callback_data="close"),
+        ],
+    ]
+
+    return text, InlineKeyboardMarkup(buttons)
+
+
+@Bot.on_message(filters.command('settings') & filters.private & admin)
 async def botsettings_cmd(client: Client, message: Message):
-    try:
-        # Fetch dynamic stats from database
-        total_channels = len(await db.show_channels())  
-        total_admins = len(await db.get_all_admins()) 
-        total_banned = len(await db.get_ban_users())
-            
-        fsub_stats = await db.get_fsub_stats()
-        fsub_status = (
-            f"Eɴᴀʙʟᴇᴅ ({fsub_stats['enabled']}/{fsub_stats['total']})" 
-            if fsub_stats['enabled'] > 0 
-            else "Dɪsᴀʙʟᴇᴅ"
-        )
-            
-        auto_delete_status = "Eɴᴀʙʟᴇᴅ" if await db.get_auto_delete_status() else "Dɪsᴀʙʟᴇᴅ"
-        auto_delete_timer = await db.get_del_timer()
-            
-        protect_status = await db.get_protect_content()
-        hide_caption = await db.get_hide_caption()
-        pc =  'ᴇɴᴀʙʟᴇᴅ' if protect_status else 'ᴅɪsᴀʙʟᴇᴅ'
-        hc =  'ᴇɴᴀʙʟᴇᴅ' if hide_caption else 'ᴅɪsᴀʙʟᴇᴅ'
-
-
-        channel_button = await db.get_button_status()
-        cb = 'ᴇɴᴀʙʟᴇᴅ' if channel_button else 'ᴅɪsᴀʙʟᴇᴅ'   
-        #channel_button = "🟢 Eɴᴀʙʟᴇᴅ" if await db.get_setting("channel_button") else "🔴 Dɪsᴀʙʟᴇᴅ"
-    
-        # Format the message
-        stats_text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛɪsᴛɪᴄs</b>
-            
-<blockquote expandable><b>────────────────────────────
-» ᴛᴏᴛᴀʟ ғᴏʀᴄᴇ sᴜʙ ᴄʜᴀɴɴᴇʟ:  {total_channels}
-» ᴛᴏᴛᴀʟ ᴀᴅᴍɪɴs:  {total_admins}
-» ᴛᴏᴛᴀʟ ʙᴀɴɴᴇᴅ ᴜsᴇʀs:  {total_banned}
-» ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴏᴅᴇ:  {auto_delete_status} ({auto_delete_timer}s)
-» ᴘʀᴏᴛᴇᴄᴛ ᴄᴏɴᴛᴇɴᴛ: {pc}
-» ʜɪᴅᴇ ᴄᴀᴘᴛɪᴏɴ: {hc}
-» ᴄʜᴀɴɴᴇʟ ʙᴜᴛᴛᴏɴ: {cb}
-» ʀᴇǫᴜᴇsᴛ ғsᴜʙ ᴍᴏᴅᴇ: {fsub_status} is {fsub_stats['enabled']}
-────────────────────────────</b></blockquote>"""
-        
-
-        await message.reply_photo(
-            photo = START_PIC, 
-            caption = stats_text, 
-            reply_markup = InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("• sᴇᴛᴛɪɴɢs •", callback_data="settings")
-                ],[
-                    InlineKeyboardButton("• ʙᴀᴄᴋ", callback_data="start"),
-                    InlineKeyboardButton("• ᴄʟᴏsᴇ •", callback_data = "close")
-                ]
-            ]), 
-            message_effect_id=5104841245755180586 # 🔥
-        )
-        await asyncio.sleep(600)
-
-    except Exception as e:
-            await message.reply(f"Error fetching stats: {str(e)}")
-
+    text, markup = await build_settings_panel(client)
+    await message.reply_photo(
+        photo=START_PIC,
+        caption=text,
+        reply_markup=markup,
+        message_effect_id=5104841245755180586  # 🔥
+    )
 
 
 #==================================================================================##
@@ -710,73 +758,6 @@ async def handle_dlt_time_input(client: Bot, message: Message):
         await asyncio.sleep(180)
 
 #==========================================================================================##
-
-@Bot.on_message(filters.command("fsettings") & filters.private & admin)
-async def fsettings_command(client: Client, message: Message):
-    try:
-        # Get current status
-        protect_status = await db.get_protect_content()
-        hide_caption = await db.get_hide_caption()
-        btn_status = await db.get_button_status()
-        channel_button = await db.get_button()
-        
-        # Create toggle buttons
-        buttons = [
-            [
-                InlineKeyboardButton(
-                        f" •ᴘᴄ: {'❌' if protect_status else '✅'} ",
-                        callback_data=f"toggle_protect_{'off' if protect_status else 'on'}"
-                    ),
-                InlineKeyboardButton(
-                        f" •ʜᴄ: {'❌' if hide_caption else '✅'} ",
-                        callback_data=f"toggle_hidecap_{'off' if hide_caption else 'on'}"
-                    )
-            ],
-            [
-                InlineKeyboardButton(  # NEW BUTTON
-                    f" •ᴅʙ: {'❌' if btn_status else '✅'}",
-                    callback_data=f"toggle_channel_button_{'off' if btn_status else 'on'}"
-                ),
-                InlineKeyboardButton('sb', callback_data ='shtr')
-            ],
-            [
-                InlineKeyboardButton("• ʙᴀᴄᴋ", callback_data="start"), 
-                InlineKeyboardButton("ʀᴇғʀᴇsʜ •", callback_data="fsettings_refresh")
-            ]
-        ]
-    
-        pc =  'ᴇɴᴀʙʟᴇᴅ ✅' if protect_status else 'ᴅɪsᴀʙʟᴇᴅ ❌'
-        hc =  'ᴇɴᴀʙʟᴇᴅ ✅' if hide_caption else 'ᴅɪsᴀʙʟᴇᴅ ❌'
-        cb =  'ᴇɴᴀʙʟᴇᴅ ✅' if btn_status else 'ᴅɪsᴀʙʟᴇᴅ ❌'
-        # Build status message
-        text = f"""<b>ғɪʟᴇs ʀᴇʟᴀᴛᴇᴅ sᴇᴛᴛɪɴɢs:
-    
-<blockquote expandable>» ᴘʀᴏᴛᴇᴄᴛ ᴄᴏɴᴛᴇɴᴛ: {pc}
-» ʜɪᴅᴇ ᴄᴀᴘᴛɪᴏɴ: {hc}
-» ᴄʜᴀɴɴᴇʟ ʙᴜᴛᴛᴏɴ: {cb}"""
-
-        # Only show button text/url if button exists
-        if channel_button and 'text' in channel_button:
-            text += f"\n» Button Text: <code>{channel_button['text']}</code>"
-        if channel_button and 'url' in channel_button:
-            text += f"\n» Button URL: <code>{channel_button['url']}</code>"
-
-        text += "</blockquote>\n\nᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴs ᴛᴏ ᴄʜᴀɴɢᴇ sᴇᴛᴛɪɴɢs</b>"
-        
-        await message.reply_photo(
-            photo=FS_PIC,
-            caption=text,
-            reply_markup=InlineKeyboardMarkup(buttons),
-            message_effect_id=5104841245755180586 # 🔥
-        )
-        await asyncio.sleep(600)
-
-    except Exception as e:
-        await message.reply(f"Error on fsettings: {str(e)}")
-        
- 
-#==========================================================================================##
-
 
 
 @Client.on_message(filters.command("request") & filters.private)
