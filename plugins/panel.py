@@ -107,9 +107,10 @@ async def build_main_panel():
          InlineKeyboardButton("🔘 Bᴜᴛᴛᴏɴ",       callback_data="p_button")],
         [InlineKeyboardButton("🔗 Sʜᴏʀᴛ / Vᴇʀɪғʏ", callback_data="p_short"),
          InlineKeyboardButton("⏱ Tɪᴍᴇʀs",       callback_data="p_timer")],
-        [InlineKeyboardButton("📊 Sᴛᴀᴛs",        callback_data="p_stats"),
-         InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ",      callback_data="settings")],
-        [InlineKeyboardButton("✖ Cʟᴏsᴇ",         callback_data="close")],
+        [InlineKeyboardButton("🚫 Bᴀɴ Lɪsᴛ", callback_data="p_bans"),
+         InlineKeyboardButton("📊 Sᴛᴀᴛs",        callback_data="p_stats")],
+        [InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ",      callback_data="settings"),
+         InlineKeyboardButton("✖ Cʟᴏsᴇ",         callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
