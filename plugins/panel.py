@@ -414,15 +414,12 @@ async def _process_pending(client, message, entry):
 
 
 @Bot.on_message(filters.private & filters.text & ~filters.command([
-    "start", "help", "settings", "plan", "myplan",
-    "ban", "unban", "banlist", "broadcast", "pbroadcast", "dbroadcast",
-    "batch", "genlink", "custom_batch", "request", "stats", "users",
-    "dlt_time", "check_dlt_time", "setcaption", "getcaption", "setbutton",
-    "getbutton", "setshortner", "getshortner", "settut", "gettut",
-    "verify_time", "check_verify", "fs_exp", "check_fs", "count", "cc",
-    "add_admin", "deladmin", "admins", "addchnl", "delchnl", "listchnl",
-    "fsub_mode", "addpremium", "remove_premium", "premium_users",
-    "fsub_t", "fsettings", "spoiler", "hidespoiler",
+    # still-existing commands that must NOT be swallowed by the pending handler
+    "start", "help", "settings", "plan", "myplan", "request",
+    "ban", "unban", "banlist",
+    "broadcast", "pbroadcast", "dbroadcast",
+    "batch", "genlink", "custom_batch",
+    "addpremium", "remove_premium", "premium_users",
 ]))
 async def pending_input_handler(client: Client, message: Message):
     key = (message.chat.id, message.from_user.id)
