@@ -515,29 +515,6 @@ async def list_premium_users_command(client, message):
         await message.reply_text("\n\n".join(premium_user_list), parse_mode=None)
 
 
-#=====================================================================================##
-
-@Bot.on_message(filters.command("count") & filters.private & admin)
-async def total_verify_count_cmd(client, message: Message):
-    total = await db.get_total_verify_count()
-    await message.delete()
-    await message.reply_text(f"Tᴏᴛᴀʟ ᴠᴇʀɪғɪᴇᴅ ᴛᴏᴋᴇɴs ᴛᴏᴅᴀʏ: <b>{total}</b>")
-    await asyncio.sleep(600)
-
-
-#=====================================================================================##
-
-@Bot.on_message(filters.command('cc') & filters.private & admin)
-async def bcmd(bot: Bot, message: Message):        
-    reply_markup = InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("• ᴄʟᴏsᴇ ", callback_data="close"),
-            InlineKeyboardButton("ɴᴇxᴛ •", callback_data = "comm")]])
-    await message.delete()
-    await message.reply(text=CMD_TXT, reply_markup = reply_markup, quote= True)
-    await asyncio.sleep(600)
-
-#=====================================================================================##
 
 @Bot.on_message(filters.command('plan') & filters.private)
 async def premium_plan(client: Client, message: Message):
@@ -587,69 +564,6 @@ async def help_cmd(client: Client, message: Message):
         message_effect_id=5104841245755180586 # 🔥
     )
     await asyncio.sleep(600)
-
-
-
-#==================================================================================##
-
-@Bot.on_message(filters.command('fsub_t') & filters.private & admin)
-async def toggle_fsub_global(client: Client, message: Message):
-    # Get action from command
-    if len(message.command) < 2:
-        return await message.reply("Usage: /fsub_t [on/off]")
-    
-    action = message.command[1].lower()
-    if action not in ['on', 'off']:
-        return await message.reply("❌ Invalid mode. Use 'on' or 'off'")
-
-    # Get all channels
-    channels = await db.show_channels()
-    if not channels:
-        return await message.reply("❌ No force-sub channels configured")
-
-    # Update all channels
-    for channel_id in channels:
-        await db.set_channel_mode(channel_id, action)  # Using your existing method
-
-    # Confirm update
-    await message.delete()
-    await message.reply(
-        f"✅ Force-sub mode set to **{action.upper()}** for all {len(channels)} channels",
-        quote=True
-    )
-    await asyncio.sleep(500)
-#===================================================================================##
-
-@Bot.on_message(filters.private & filters.text & filters.reply & admin)
-async def handle_dlt_time_input(client: Bot, message: Message):
-        # Only process if replying to timer-set message
-    if "auto-delete duration" not in message.reply_to_message.text:
-        return
-    try:
-        duration = int(message.text)
-        if duration <= 0:
-            raise ValueError
-
-        await db.set_del_timer(duration)  # Your existing DB method
-        
-        #logger.info(f"Admin {message.from_user.id} set auto-delete timer to {duration}s")
-            
-        await message.reply_to_message.edit_text(
-            f"Dᴇʟᴇᴛᴇ Tɪᴍᴇʀ ʜᴀs ʙᴇᴇɴ sᴇᴛ ᴛᴏ\n<blockquote> {duration} sᴇᴄᴏɴᴅs.</blockquote>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("• ʙᴀᴄᴋ •", callback_data="auto_dlt")]
-            ])
-        )
-        
-        await asyncio.sleep(600)
-        #else:
-         #   await message.reply("Please send a valid number (in seconds)")
-    except ValueError:
-        await message.reply("❌ Please send a positive number (e.g., 60)", quote=True)
-        await asyncio.sleep(180)
-
-#==========================================================================================##
-
 
 @Client.on_message(filters.command("request") & filters.private)
 async def request_command(client: Client, message: Message):
