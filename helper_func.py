@@ -12,6 +12,7 @@ from pyrogram.errors import FloodWait
 from database.database import *
 from datetime import datetime, timedelta
 
+
 #used for cheking if a user is admin ~Owner also treated as admin level
 async def check_admin(filter, client, update):
     try:
@@ -67,6 +68,10 @@ async def is_sub(client, user_id, channel_id):
     except Exception as e:
         print(f"[!] Error in is_sub(): {e}")
         return False
+
+subscribed = filters.create(is_subscribed)
+admin = filters.create(check_admin)
+
 
 async def encode(string):
     string_bytes = string.encode("ascii")
