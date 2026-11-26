@@ -7,7 +7,8 @@ from pyrogram.errors import MessageNotModified
 
 from bot import Bot, db
 from config import *
-from helper_func import get_exp_time, get_readable_time
+from helper_func import get_exp_time, get_readable_time, admin
+from datetime import datetime
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -268,7 +269,7 @@ async def _stats_panel(client: Client):
     channels = await db.show_channels()
     fsub_stats = await db.get_fsub_stats()
     total_verify = await db.get_total_verify_count()
-    uptime = get_readable_time((__import__("datetime").datetime.now() - client.uptime).seconds)
+    uptime = get_readable_time((datetime.now() - client.uptime).seconds)
 
     text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b>
 
