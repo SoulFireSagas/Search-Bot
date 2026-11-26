@@ -1,88 +1,32 @@
+# plugins/cbb.py
 import asyncio
+import time
 from pyrogram import Client
-from bot import Bot
+from pyrogram.types import (
+    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
+)
+from bot import Bot, db
 from config import *
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from database.database import *
 from helper_func import get_exp_time
+from plugins.panel import (
+    build_main_panel,
+    _admins_panel_text, _fsub_panel, _caption_panel, _button_panel,
+    _short_panel, _timer_panel, _stats_panel, _ban_panel,
+    _set_pending, PENDING, PENDING_TTL, safe_edit, back_kb, mark,
+)
 
 
-# Reusable builder — MUST match the one in start.py
-async def _settings_panel():
-    total_channels   = len(await db.show_channels())
-    total_admins     = len(await db.get_all_admins())
-    total_banned     = len(await db.get_ban_users())
-    fsub_stats       = await db.get_fsub_stats()
-    auto_delete_on   = await db.get_auto_delete_status()
-    auto_delete_time = await db.get_del_timer()
-    protect_on       = await db.get_protect_content()
-    hide_caption     = await db.get_hide_caption()
-    button_on        = await db.get_button_status()
-    button_data      = await db.get_button()
-    shortner_on      = await db.get_shortner_status()
-    verify_on        = await db.verification_status()
-    verify_time      = await db.get_verify_expire()
-    caption_text     = await db.get_custom_caption() or "— not set —"
-    tutorial         = await db.get_tutorial()
-
-    def mark(b): return "✅" if b else "❌"
-
-    text = f"""<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs Pᴀɴᴇʟ</b>
-
-<blockquote expandable><b>📊 Sᴛᴀᴛs
-» Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟs : <code>{total_channels}</code>  (enabled: {fsub_stats['enabled']})
-» Aᴅᴍɪɴs : <code>{total_admins}</code>
-» Bᴀɴɴᴇᴅ Usᴇʀs : <code>{total_banned}</code>
-
-🛡 Fɪʟᴇ Sᴇᴛᴛɪɴɢs
-» Pʀᴏᴛᴇᴄᴛ Cᴏɴᴛᴇɴᴛ : {mark(protect_on)}
-» Hɪᴅᴇ Cᴀᴘᴛɪᴏɴ : {mark(hide_caption)}
-» Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ : {mark(button_on)}
-» Sʜᴏʀᴛᴇɴᴇʀ : {mark(shortner_on)}
-» Vᴇʀɪғɪᴄᴀᴛɪᴏɴ : {mark(verify_on)}
-
-⏱ Tɪᴍᴇʀs
-» Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ : {mark(auto_delete_on)}  (<code>{auto_delete_time}s</code>)
-» Vᴇʀɪғʏ Exᴘɪʀʏ : <code>{get_exp_time(verify_time)}</code>
-
-📝 Cᴏɴᴛᴇɴᴛ
-» Cᴀᴘᴛɪᴏɴ : <code>{caption_text[:60]}{'…' if len(caption_text) > 60 else ''}</code>
-» Bᴜᴛᴛᴏɴ Tᴇxᴛ : <code>{button_data['text']}</code>
-» Bᴜᴛᴛᴏɴ URL  : <code>{button_data['url']}</code>
-» Tᴜᴛᴏʀɪᴀʟ : <code>{tutorial}</code></b></blockquote>"""
-
-    buttons = [
-        [InlineKeyboardButton(f"🛡 Pʀᴏᴛᴇᴄᴛ: {mark(protect_on)}",  callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
-         InlineKeyboardButton(f"🙈 Hɪᴅᴇ Cᴀᴘ: {mark(hide_caption)}", callback_data=f"toggle_hidecap_{'off' if hide_caption else 'on'}")],
-        [InlineKeyboardButton(f"🔘 Bᴜᴛᴛᴏɴ: {mark(button_on)}",  callback_data=f"toggle_channel_button_{'off' if button_on else 'on'}"),
-         InlineKeyboardButton(f"🔗 Sʜᴏʀᴛ: {mark(shortner_on)}", callback_data=f"toggle_shortner_{'off' if shortner_on else 'on'}")],
-        [InlineKeyboardButton(f"✅ Vᴇʀɪғʏ: {mark(verify_on)}", callback_data=f"toggle_verification_{'off' if verify_on else 'on'}"),
-         InlineKeyboardButton("📢 Fᴏʀᴄᴇ-Sᴜʙ", callback_data="fsub_back")],
-        [InlineKeyboardButton(f"⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ: {mark(auto_delete_on)} ({auto_delete_time}s)",
-                              callback_data=f"toggle_auto_delete_{'off' if auto_delete_on else 'on'}")],
-        [InlineKeyboardButton("📝 Sᴇᴛ Cᴀᴘᴛɪᴏɴ",  callback_data="set_caption"),
-         InlineKeyboardButton("🔘 Sᴇᴛ Bᴜᴛᴛᴏɴ",   callback_data="set_button")],
-        [InlineKeyboardButton("🔗 Sᴇᴛ Sʜᴏʀᴛ",    callback_data="set_shtr"),
-         InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ", callback_data="set_tut")],
-        [InlineKeyboardButton("⏱ Sᴇᴛ Dᴇʟ Tɪᴍᴇ", callback_data="set_dlt_time"),
-         InlineKeyboardButton("🔐 Sᴇᴛ Vᴇʀɪғʏ Tɪᴍᴇ", callback_data="set_vry")],
-        [InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ", callback_data="settings"),
-         InlineKeyboardButton("✖ Cʟᴏsᴇ",   callback_data="close")],
-    ]
-    return text, InlineKeyboardMarkup(buttons)
-
-
-async def _is_admin(client, user_id):
-    if user_id == OWNER_ID:
-        return True
-    return await db.admin_exist(user_id)
+async def _is_admin(user_id):
+    return user_id == OWNER_ID or await db.admin_exist(user_id)
 
 
 @Bot.on_callback_query()
 async def cb_handler(client: Bot, query: CallbackQuery):
     data = query.data
+    uid = query.from_user.id
 
-    # ---------- PUBLIC NAVIGATION (no auth needed) ----------
+    # ── PUBLIC navigation (no auth) ─────────────────────────────────────
     if data == "close":
         await query.message.delete()
         try:
@@ -92,102 +36,69 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return
 
     if data == "start":
-        await query.message.edit_text(
-            text=START_MSG.format(
-                first=query.from_user.first_name,
-                last=query.from_user.last_name,
-                username=None if not query.from_user.username else '@' + query.from_user.username,
-                mention=query.from_user.mention,
-                id=query.from_user.id,
-            ),
-            disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("• ꜰᴏʀ ᴍᴏʀᴇ •", callback_data='for_more')],
-                [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
-                 InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help')],
-            ]),
-        )
-        return
+        return await safe_edit(query, START_MSG.format(
+            first=query.from_user.first_name,
+            last=query.from_user.last_name,
+            username=None if not query.from_user.username else '@' + query.from_user.username,
+            mention=query.from_user.mention, id=query.from_user.id,
+        ), InlineKeyboardMarkup([
+            [InlineKeyboardButton("• ꜰᴏʀ ᴍᴏʀᴇ •", callback_data='for_more')],
+            [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
+             InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help')],
+        ]))
 
     if data == "about":
-        await query.message.edit_text(
-            text=ABOUT_TXT.format(
-                first=query.from_user.first_name,
-                last=query.from_user.last_name,
-                username=None if not query.from_user.username else '@' + query.from_user.username,
-                mention=query.from_user.mention,
-                id=query.from_user.id,
-            ),
-            disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-                 InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
-            ]),
-        )
-        return
+        return await safe_edit(query, ABOUT_TXT.format(
+            first=query.from_user.first_name,
+            last=query.from_user.last_name,
+            username=None if not query.from_user.username else '@' + query.from_user.username,
+            mention=query.from_user.mention, id=query.from_user.id,
+        ), InlineKeyboardMarkup([
+            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
+             InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
+        ]))
 
     if data == "help":
-        await query.message.edit_text(
-            text=HELP_TXT.format(
-                first=query.from_user.first_name,
-                last=query.from_user.last_name,
-                username=None if not query.from_user.username else '@' + query.from_user.username,
-                mention=query.from_user.mention,
-                id=query.from_user.id,
-            ),
-            disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("• ᴏᴡɴᴇʀ", url="https://t.me/SSadminRobot"),
-                 InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ •", url="https://t.me/SSbotz_Support")],
-                [InlineKeyboardButton('• ᴅᴇᴠᴇʟᴏᴘᴇʀ •', url='https://t.me/SS_botz')],
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-                 InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
-            ]),
-        )
-        return
+        return await safe_edit(query, HELP_TXT.format(
+            first=query.from_user.first_name,
+            last=query.from_user.last_name,
+            username=None if not query.from_user.username else '@' + query.from_user.username,
+            mention=query.from_user.mention, id=query.from_user.id,
+        ), InlineKeyboardMarkup([
+            [InlineKeyboardButton("• ᴏᴡɴᴇʀ", url="https://t.me/SSadminRobot"),
+             InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ •", url="https://t.me/SSbotz_Support")],
+            [InlineKeyboardButton('• ᴅᴇᴠᴇʟᴏᴘᴇʀ •', url='https://t.me/SS_botz')],
+            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
+             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
+        ]))
 
     if data == "for_more":
-        await query.message.edit_text(
-            text=FM_TXT,
-            disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-                 InlineKeyboardButton('Stats •', callback_data='bot_stats')],
-            ]),
-        )
-        return
+        return await safe_edit(query, FM_TXT, InlineKeyboardMarkup([
+            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
+             InlineKeyboardButton('Stats •', callback_data='bot_stats')],
+        ]))
 
     if data == "comm":
-        await query.message.edit_text(
-            text=CMD2_TXT, disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='comm1'),
-                 InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
-            ]),
-        )
-        return
+        return await safe_edit(query, CMD2_TXT, InlineKeyboardMarkup([
+            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='comm1'),
+             InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
+        ]))
 
     if data == "comm1":
-        await query.message.edit_text(
-            text=CMD_TXT, disable_web_page_preview=True,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton('• ᴄʟᴏsᴇ', callback_data='close'),
-                 InlineKeyboardButton('ɴᴇxᴛ •', callback_data='comm')],
-            ]),
-        )
-        return
+        return await safe_edit(query, CMD_TXT, InlineKeyboardMarkup([
+            [InlineKeyboardButton('• ᴄʟᴏsᴇ', callback_data='close'),
+             InlineKeyboardButton('ɴᴇxᴛ •', callback_data='comm')],
+        ]))
 
     if data == "premium":
         await query.message.delete()
-        await client.send_photo(
-            chat_id=query.message.chat.id,
-            photo=SHORTENER_PIC,
+        return await client.send_photo(
+            chat_id=query.message.chat.id, photo=SHORTENER_PIC,
             caption=PREMIUM_TXT.format(
                 first=query.from_user.first_name,
                 last=query.from_user.last_name,
                 username=None if not query.from_user.username else '@' + query.from_user.username,
-                mention=query.from_user.mention,
-                id=query.from_user.id,
+                mention=query.from_user.mention, id=query.from_user.id,
             ),
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("• ʙᴜʏ ɴᴏᴡ •", url=PREMIUM_URL)],
@@ -195,164 +106,176 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                  InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
             ]),
         )
-        return
 
-    # ---------- EVERYTHING BELOW REQUIRES ADMIN ----------
-    if not await _is_admin(client, query.from_user.id):
+    # ── EVERYTHING BELOW REQUIRES ADMIN ────────────────────────────────
+    if not await _is_admin(uid):
         return await query.answer("⛔ Admin only.", show_alert=True)
 
-    # Unified settings panel (refresh + first open)
+    # Main panel
     if data == "settings":
-        text, markup = await _settings_panel()
-        await query.message.edit_text(text=text, reply_markup=markup,
-                                      disable_web_page_preview=True)
-        return
+        text, kb = await build_main_panel()
+        return await safe_edit(query, text, kb)
 
-    # bot_stats kept for backward compat with "for_more → Stats" button
-    if data == "bot_stats":
-        text, markup = await _settings_panel()
-        # override back button to return to for_more
-        await query.message.edit_text(text=text, reply_markup=markup,
-                                      disable_web_page_preview=True)
-        return
+    # ── SECTION PANELS ──────────────────────────────────────────────────
+    if data == "p_admin":
+        text, kb = await _admins_panel_text()
+        return await safe_edit(query, text, kb)
 
-    # ---------- TOGGLES (all refresh the combined panel) ----------
-    if data.startswith("toggle_protect_"):
-        action = data.split("_")[-1]
-        await db.toggle_protect_content(action == "on")
-        await query.answer(f"🛡 Protect: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+    if data == "p_fsub":
+        text, kb = await _fsub_panel(client)
+        return await safe_edit(query, text, kb)
 
-    if data.startswith("toggle_hidecap_"):
-        action = data.split("_")[-1]
-        await db.toggle_hide_caption(action == "on")
-        await query.answer(f"🙈 Hide Caption: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+    if data == "p_caption":
+        text, kb = await _caption_panel()
+        return await safe_edit(query, text, kb)
 
-    if data.startswith("toggle_channel_button_"):
-        action = data.split("_")[-1]
-        await db.toggle_button(action == "on")
-        await query.answer(f"🔘 Button: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+    if data == "p_button":
+        text, kb = await _button_panel()
+        return await safe_edit(query, text, kb)
 
-    if data.startswith("toggle_shortner_"):
-        action = data.split("_")[-1]
-        await db.toggle_shortner(action == "on")
-        await query.answer(f"🔗 Shortener: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+    if data == "p_short":
+        text, kb = await _short_panel()
+        return await safe_edit(query, text, kb)
 
-    if data.startswith("toggle_verification_"):
-        action = data.split("_")[-1]
-        await db.toggle_verification(action == "on")
-        await query.answer(f"✅ Verification: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+    if data == "p_timer":
+        text, kb = await _timer_panel()
+        return await safe_edit(query, text, kb)
 
-    if data.startswith("toggle_auto_delete_"):
-        action = data.split("_")[-1]
-        enable = (action == "on")
-        # Preserve timer when re-enabling (fix for the wipe bug)
-        if enable:
-            current = await db.get_del_timer()
-            if current <= 0:
-                await db.set_del_timer(300)   # sensible default
+    if data == "p_stats":
+        text, kb = await _stats_panel(client)
+        return await safe_edit(query, text, kb)
+
+    if data == "p_bans":
+        text, kb = await _ban_panel(client)
+        return await safe_edit(query, text, kb)
+
+    # ── TOGGLES (all return to main panel) ─────────────────────────────
+    if data.startswith("toggle_"):
+        # parse: toggle_<field>_<on|off>
+        parts = data.split("_")
+        action = parts[-1]           # on / off
+        field = "_".join(parts[1:-1])
+        state = (action == "on")
+
+        if field == "protect":
+            await db.toggle_protect_content(state)
+        elif field == "hidecap":
+            await db.toggle_hide_caption(state)
+        elif field == "channel_button":
+            await db.toggle_button(state)
+        elif field == "shortner":
+            await db.toggle_shortner(state)
+        elif field == "verification":
+            await db.toggle_verification(state)
+        elif field == "auto_delete":
+            if state:
+                cur = await db.get_del_timer()
+                if cur <= 0:
+                    await db.set_del_timer(300)
+                else:
+                    await db.toggle_auto_delete(True)
             else:
-                await db.toggle_auto_delete(True)
-        else:
-            await db.toggle_auto_delete(False)
-        await query.answer(f"⏱ Auto-Delete: {action.upper()}")
-        text, markup = await _settings_panel()
-        return await query.message.edit_text(text=text, reply_markup=markup,
-                                             disable_web_page_preview=True)
+                await db.toggle_auto_delete(False)
+        await query.answer(f"✅ {field.replace('_',' ').title()}: {action.upper()}")
 
-    # ---------- "SET …" instruction screens (each has Back to settings) ----------
-    if data == "set_caption":
-        return await query.message.edit_text(
-            "<b>📝 Sᴇᴛ Cᴀᴘᴛɪᴏɴ</b>\n\n"
-            "Reply to a text message with:\n"
-            "<code>/setcaption</code>\n\n"
-            "<i>HTML tags like <b>, <i>, <a> are allowed.</i>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
+        # Refresh the appropriate panel
+        if field in ("protect", "hidecap", "channel_button",
+                     "shortner", "verification", "auto_delete"):
+            text, kb = await build_main_panel()
+            return await safe_edit(query, text, kb)
+        return
+
+    # ── PENDING-INPUT ACTIONS ──────────────────────────────────────────
+    # Each "add/remove/set" button registers a pending action then asks
+    # the user to send the value. Reply handler consumes it (see below).
+
+    if data == "p_admin_add":
+        _set_pending(query.message.chat.id, uid, "admin_add")
+        return await safe_edit(
+            query,
+            "<b>👤 Aᴅᴅ Aᴅᴍɪɴ</b>\n\n"
+            f"Send the <b>user ID</b> to add.\n\n"
+            f"⏱ You have <b>{PENDING_TTL}s</b>.",
+            back_kb("p_admin"),
         )
 
-    if data == "set_button":
-        return await query.message.edit_text(
-            "<b>🔘 Sᴇᴛ Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ</b>\n\n"
-            "Send:\n<code>/setbutton [Text] [URL]</code>\n\n"
-            "<b>Example:</b>\n"
-            "<code>/setbutton Join Now https://t.me/Adults_Arc</code>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
+    if data == "p_admin_rm":
+        # If there's at least one admin, show the list as remove buttons
+        admins = await db.get_all_admins()
+        if not admins:
+            return await safe_edit(
+                query,
+                "<b>👤 Rᴇᴍᴏᴠᴇ Aᴅᴍɪɴ</b>\n\n<i>No admins to remove.</i>",
+                back_kb("p_admin"),
+            )
+        rows = []
+        for a in admins:
+            rows.append([InlineKeyboardButton(f"➖ {a}", callback_data=f"rm_admin_{a}")])
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_admin")])
+        return await safe_edit(
+            query,
+            "<b>👤 Rᴇᴍᴏᴠᴇ Aᴅᴍɪɴ</b>\n\nTap a user ID to remove:",
+            InlineKeyboardMarkup(rows),
         )
 
-    if data == "set_shtr":
-        return await query.message.edit_text(
-            "<b>🔗 Sᴇᴛ Sʜᴏʀᴛᴇɴᴇʀ</b>\n\n"
-            "Send:\n<code>/setshortner [API] [URL]</code>\n\n"
-            "And tutorial:\n<code>/settut [URL]</code>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
+    if data.startswith("rm_admin_"):
+        target = int(data.split("_")[-1])
+        await db.del_admin(target)
+        await query.answer(f"Removed {target}")
+        text, kb = await _admins_panel_text()
+        return await safe_edit(query, text, kb)
+
+    if data == "p_fsub_add":
+        _set_pending(query.message.chat.id, uid, "fsub_add")
+        return await safe_edit(
+            query,
+            "<b>📢 Aᴅᴅ Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟ</b>\n\n"
+            f"Send the <b>channel ID</b> (e.g. <code>-1001234567890</code>).\n"
+            f"Bot must be admin there.\n\n⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_fsub"),
         )
 
-    if data == "set_tut":
-        return await query.message.edit_text(
-            "<b>🎓 Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\n"
-            "Send:\n<code>/settut https://t.me/your_tutorial</code>",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
-        )
-
-    if data == "set_dlt_time":
-        return await query.message.edit_text(
-            "<b>⏱ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ Tɪᴍᴇ</b>\n\n"
-            "Send:\n<code>/dlt_time [seconds]</code>\n\n"
-            "<b>Example:</b> <code>/dlt_time 300</code> (5 min)",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
-        )
-
-    if data == "set_vry":
-        return await query.message.edit_text(
-            "<b>🔐 Sᴇᴛ Vᴇʀɪғɪᴄᴀᴛɪᴏɴ Exᴘɪʀʏ</b>\n\n"
-            "Send:\n<code>/verify_time [seconds]</code>\n\n"
-            "<b>Example:</b> <code>/verify_time 3600</code> (1 hour)",
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]
-            ]),
-        )
-
-    # ---------- FORCE-SUB (unchanged flow) ----------
-    if data == "fsub_back":
+    if data == "p_fsub_rm":
         channels = await db.show_channels()
-        buttons = []
+        if not channels:
+            return await safe_edit(
+                query,
+                "<b>📢 Rᴇᴍᴏᴠᴇ Cʜᴀɴɴᴇʟ</b>\n\n<i>No channels to remove.</i>",
+                back_kb("p_fsub"),
+            )
+        rows = [[InlineKeyboardButton(f"➖ {c}", callback_data=f"rm_fsub_{c}")] for c in channels]
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
+        return await safe_edit(
+            query,
+            "<b>📢 Rᴇᴍᴏᴠᴇ Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟ</b>\n\nTap a channel ID to remove:",
+            InlineKeyboardMarkup(rows),
+        )
+
+    if data.startswith("rm_fsub_"):
+        cid = int(data.split("_")[-1])
+        await db.rem_channel(cid)
+        await query.answer(f"Removed {cid}")
+        text, kb = await _fsub_panel(client)
+        return await safe_edit(query, text, kb)
+
+    if data == "p_fsub_mode":
+        channels = await db.show_channels()
+        rows = []
         for cid in channels:
             try:
                 chat = await client.get_chat(cid)
                 mode = await db.get_channel_mode(cid)
-                status = "✅" if mode == "on" else "❌"
-                buttons.append([InlineKeyboardButton(
-                    f"{status} {chat.title}", callback_data=f"rfs_ch_{cid}")])
+                rows.append([InlineKeyboardButton(
+                    f"{'🟢' if mode == 'on' else '🔴'} {chat.title}",
+                    callback_data=f"rfs_ch_{cid}",
+                )])
             except Exception:
-                continue
-        buttons.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")])
-        return await query.message.edit_text(
-            "<b>📢 Sᴇʟᴇᴄᴛ ᴀ ғᴏʀᴄᴇ-sᴜʙ ᴄʜᴀɴɴᴇʟ ᴛᴏ ᴛᴏɢɢʟᴇ ɪᴛs ᴍᴏᴅᴇ:</b>",
-            reply_markup=InlineKeyboardMarkup(buttons),
+                rows.append([InlineKeyboardButton(f"⚠️ {cid}", callback_data=f"rfs_ch_{cid}")])
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
+        return await safe_edit(
+            query,
+            "<b>📢 Tᴏɢɢʟᴇ Fᴏʀᴄᴇ-Sᴜʙ Mᴏᴅᴇ</b>\n\nTap a channel:",
+            InlineKeyboardMarkup(rows),
         )
 
     if data.startswith("rfs_ch_"):
@@ -360,21 +283,21 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         try:
             chat = await client.get_chat(cid)
             mode = await db.get_channel_mode(cid)
-            status = "🟢 ᴏɴ" if mode == "on" else "🔴 ᴏғғ"
             new_mode = "off" if mode == "on" else "on"
-            buttons = [
-                [InlineKeyboardButton(
-                    f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
-                    callback_data=f"rfs_toggle_{cid}_{new_mode}")],
-                [InlineKeyboardButton("‹ ʙᴀᴄᴋ", callback_data="fsub_back")],
-            ]
-            return await query.message.edit_text(
+            status = "🟢 ᴏɴ" if mode == "on" else "🔴 ᴏғғ"
+            return await safe_edit(
+                query,
                 f"<b>Channel:</b> {chat.title}\n"
-                f"<b>Current Force-Sub Mode:</b> {status}",
-                reply_markup=InlineKeyboardMarkup(buttons),
+                f"<b>Current Mode:</b> {status}",
+                InlineKeyboardMarkup([
+                    [InlineKeyboardButton(
+                        f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
+                        callback_data=f"rfs_toggle_{cid}_{new_mode}")],
+                    [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub_mode")],
+                ]),
             )
         except Exception:
-            return await query.answer("Failed to fetch channel info", show_alert=True)
+            return await query.answer("Failed to fetch channel", show_alert=True)
 
     if data.startswith("rfs_toggle_"):
         cid, action = data.split("_")[2:]
@@ -382,20 +305,78 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         mode = "on" if action == "on" else "off"
         await db.set_channel_mode(cid, mode)
         await query.answer(f"Force-Sub: {mode.upper()}")
-        chat = await client.get_chat(cid)
-        status = "ᴏɴ ✅" if mode == "on" else "ᴏғғ ❌"
-        new_mode = "off" if mode == "on" else "on"
-        buttons = [
-            [InlineKeyboardButton(
-                f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
-                callback_data=f"rfs_toggle_{cid}_{new_mode}")],
-            [InlineKeyboardButton("‹ ʙᴀᴄᴋ", callback_data="fsub_back")],
-        ]
-        return await query.message.edit_text(
-            f"<b>Channel:</b> {chat.title}\n"
-            f"<b>Current Force-Sub Mode:</b> {status}",
-            reply_markup=InlineKeyboardMarkup(buttons),
+        text, kb = await _fsub_panel(client)
+        return await safe_edit(query, text, kb)
+
+    # ── PENDING SETTERS ────────────────────────────────────────────────
+    if data == "p_caption_set":
+        _set_pending(query.message.chat.id, uid, "caption_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Cᴀᴘᴛɪᴏɴ</b>\n\n"
+            f"Send the new caption text (HTML allowed).\n\n"
+            f"⏱ You have <b>{PENDING_TTL}s</b>.",
+            back_kb("p_caption"),
         )
 
-    # Unknown callback — silently ignore
+    if data == "p_button_set":
+        _set_pending(query.message.chat.id, uid, "button_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ</b>\n\n"
+            "Send in format:\n<code>Text | https://t.me/link</code>\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_button"),
+        )
+
+    if data == "p_short_set":
+        _set_pending(query.message.chat.id, uid, "short_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Sʜᴏʀᴛᴇɴᴇʀ</b>\n\n"
+            "Send in format:\n<code>API_KEY | https://shorturl.com/api</code>\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_short"),
+        )
+
+    if data == "p_tut_set":
+        _set_pending(query.message.chat.id, uid, "tut_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\n"
+            "Send the tutorial URL.\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_short"),
+        )
+
+    if data == "p_vry_set":
+        _set_pending(query.message.chat.id, uid, "vry_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Vᴇʀɪғʏ Exᴘɪʀʏ</b>\n\n"
+            "Send the duration in <b>seconds</b> (e.g. <code>3600</code> = 1h).\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_short"),
+        )
+
+    if data == "p_dlt_set":
+        _set_pending(query.message.chat.id, uid, "dlt_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ Tɪᴍᴇ</b>\n\n"
+            "Send the duration in <b>seconds</b> (e.g. <code>300</code> = 5 min).\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_timer"),
+        )
+
+    if data == "p_fs_set":
+        _set_pending(query.message.chat.id, uid, "fs_set")
+        return await safe_edit(
+            query,
+            "<b>✏️ Sᴇᴛ Fᴏʀᴄᴇ-Sᴜʙ Lɪɴᴋ Exᴘɪʀʏ</b>\n\n"
+            "Send the duration in <b>seconds</b>.\n\n"
+            f"⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_timer"),
+        )
+
     return await query.answer()
