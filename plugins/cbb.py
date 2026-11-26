@@ -8,7 +8,7 @@ from pyrogram.types import (
 from bot import Bot, db
 from config import *
 from database.database import *
-from helper_func import get_exp_time
+from helper_func import get_exp_time, admin
 from plugins.panel import (
     build_main_panel,
     _admins_panel_text, _fsub_panel, _caption_panel, _button_panel,
