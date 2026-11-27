@@ -1,29 +1,18 @@
-
-import asyncio
-import os
-import random
-import sys
-import time
-from pyrogram import Client, filters, __version__
-from pyrogram.enums import ParseMode, ChatAction, ChatMemberStatus, ChatType
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, ReplyKeyboardMarkup, ChatMemberUpdated, ChatPermissions
-from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant, InviteHashEmpty, ChatAdminRequired, PeerIdInvalid, UserIsBlocked, InputUserDeactivated, UserNotParticipant
+# plugins/request_fsub.py
+from pyrogram import Client
+from pyrogram.enums import ChatMemberStatus
 from bot import Bot
-from config import *
-from helper_func import *
-from database.database import *
-
+from database.database import db
 
 
 @Bot.on_chat_member_updated()
-async def handle_Chatmembers(client, chat_member_updated: ChatMemberUpdated):    
+async def handle_Chatmembers(client, chat_member_updated):
     chat_id = chat_member_updated.chat.id
     if await db.reqChannel_exist(chat_id):
-        old_member = chat_member_updated.old_chat_member
-        if not old_member:
-            return
-        if old_member.status == ChatMemberStatus.MEMBER:
-            user_id = old_member.user.id
+        old = chat_member_updated.old_chat_member
+        if not old: return
+        if old.status == ChatMemberStatus.MEMBER:
+            user_id = old.user.id
             if await db.req_user_exist(chat_id, user_id):
                 await db.del_req_user(chat_id, user_id)
 
@@ -32,8 +21,6 @@ async def handle_Chatmembers(client, chat_member_updated: ChatMemberUpdated):
 async def handle_join_request(client, chat_join_request):
     chat_id = chat_join_request.chat.id
     user_id = chat_join_request.from_user.id
-    channel_exists = await db.reqChannel_exist(chat_id)
-
-    if channel_exists:
+    if await db.reqChannel_exist(chat_id):
         if not await db.req_user_exist(chat_id, user_id):
             await db.req_user(chat_id, user_id)
