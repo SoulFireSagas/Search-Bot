@@ -420,4 +420,168 @@ async def _process_pending(client, message, entry):
         try:
             chat = await client.get_chat(cid)
             from pyrogram.enums import ChatMemberStatus, ChatType
-            if chat.type not in (ChatType.CHANNEL, ChatType.SUP
+            if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
+                return False, "❌ Not a channel/supergroup.", "p_fsub"
+            bm = await client.get_chat_member(chat.id, "me")
+            if bm.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                return False, "❌ Bot must be admin there.", "p_fsub"
+        except Exception as e:
+            return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
+        await db.add_channel(cid)
+        return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
+
+    if action == "caption_set":
+        if not text: return False, "❌ Caption cannot be empty.", "p_caption"
+        await db.set_custom_caption(text)
+        return True, "✅ Caption updated.", "p_caption"
+
+    if action == "button_set":
+        if "|" not in text:
+            return False, "❌ Format: <code>Text | https://t.me/link</code>", "p_button"
+        label, url = [x.strip() for x in text.split("|", 1)]
+        if not label or not url.startswith(("http://","https://","tg://")):
+            return False, "❌ Invalid text or URL.", "p_button"
+        await db.set_button(label, url)
+        return True, "✅ Button updated.", "p_button"
+
+    if action == "shtr_api":
+        if "|" not in text:
+            return False, "❌ Format: <code>API | URL</code>", "p_shortener"
+        api, url = [x.strip() for x in text.split("|", 1)]
+        if not url.startswith(("http://","https://")):
+            return False, "❌ URL must start with http(s)://", "p_shortener"
+        old = await db.get_shortener_cfg()
+        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
+        await db.set_shortener_cfg(api, url, tut)
+        return True, "✅ Shortener API+URL saved.", "p_shortener"
+
+    if action == "shtr_tut":
+        if not text.startswith(("http://","https://")):
+            return False, "❌ Must start http(s)://", "p_shortener"
+        old = await db.get_shortener_cfg()
+        if old["api"] == "Not Set" or old["url"] == "Not Set":
+            return False, "⚠️ Set API+URL first.", "p_shortener"
+        await db.set_shortener_cfg(old["api"], old["url"], text)
+        return True, "✅ Shortener tutorial saved.", "p_shortener"
+
+    if action == "vry_api":
+        if "|" not in text:
+            return False, "❌ Format: <code>API | URL</code>", "p_verification"
+        api, url = [x.strip() for x in text.split("|", 1)]
+        if not url.startswith(("http://","https://")):
+            return False, "❌ URL must start http(s)://", "p_verification"
+        old = await db.get_verification_cfg()
+        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
+        await db.set_verification_cfg(api, url, tut)
+        return True, "✅ Verification API+URL saved.", "p_verification"
+
+    if action == "vry_tut":
+        if not text.startswith(("http://","https://")):
+            return False, "❌ Must start http(s)://", "p_verification"
+        old = await db.get_verification_cfg()
+        if old["api"] == "Not Set" or old["url"] == "Not Set":
+            return False, "⚠️ Set API+URL first.", "p_verification"
+        await db.set_verification_cfg(old["api"], old["url"], text)
+        return True, "✅ Verification tutorial saved.", "p_verification"
+
+    if action == "vry_exp":
+        n = _try_int(text)
+        if n is None or n <= 0:
+            return False, "❌ Send a positive integer (seconds).", "p_verification"
+        await db.set_verify_expire(n)
+        return True, f"✅ Verify expiry: <code>{n}s</code>.", "p_verification"
+
+    if action == "dlt_set":
+        n = _try_int(text)
+        if n is None or n < 0:
+            return False, "❌ Send ≥ 0 seconds.", "p_autodel"
+        await db.set_del_timer(n)
+        state = "ON" if n > 0 else "OFF"
+        return True, f"✅ Auto-delete {state} — <code>{n}s</code>.", "p_autodel"
+
+    if action == "fs_set":
+        n = _try_int(text)
+        if n is None or n < 0:
+            return False, "❌ Send ≥ 0 seconds.", "p_fsexp"
+        await db.set_fs_timer(n)
+        state = f"{n}s" if n > 0 else "never expire"
+        return True, f"✅ F-S link expiry: {state}.", "p_fsexp"
+
+    if action == "ban_add":
+        ids = text.split()
+        if not ids: return False, "❌ No IDs given.", "p_bans"
+        added, skipped = 0, 0
+        for tok in ids:
+            uid = _try_int(tok)
+            if uid is None or len(str(abs(uid))) < 6:
+                skipped += 1; continue
+            if await db.admin_exist(uid) or uid == OWNER_ID:
+                skipped += 1; continue
+            if await db.ban_user_exist(uid):
+                skipped += 1; continue
+            await db.add_ban_user(uid)
+            added += 1
+        return True, f"✅ Banned {added}, skipped {skipped}.", "p_bans"
+
+    if action == "unban_all":
+        if text.lower() == "all":
+            for uid in await db.get_ban_users():
+                await db.del_ban_user(uid)
+            return True, "✅ Ban list cleared.", "p_bans"
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", "p_bans"
+        removed = 0
+        for uid in ids:
+            if await db.ban_user_exist(uid):
+                await db.del_ban_user(uid); removed += 1
+        return True, f"✅ Unbanned {removed}.", "p_bans"
+
+    if action == "prem_add":
+        parts = text.split()
+        if len(parts) != 3:
+            return False, "❌ Format: <code>user_id value unit</code>", "p_premium"
+        uid = _try_int(parts[0]); val = _try_int(parts[1]); unit = parts[2].lower()
+        if uid is None or val is None or unit not in ("s","m","h","d","y"):
+            return False, "❌ Invalid format. Unit: s/m/h/d/y", "p_premium"
+        from database.db_premium import add_premium
+        exp = await add_premium(uid, val, unit)
+        return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
+
+    return False, "⚠️ Unknown action.", "settings"
+
+
+@Bot.on_message(filters.private & filters.text & ~filters.command([
+    "start", "help", "settings", "plan", "myplan", "request",
+    "ban", "unban", "banlist", "broadcast", "pbroadcast", "dbroadcast",
+    "batch", "genlink", "custom_batch",
+    "addpremium", "remove_premium", "premium_users",
+]))
+async def pending_input_handler(client: Client, message: Message):
+    key = (message.chat.id, message.from_user.id)
+    entry = PENDING.get(key)
+    if not entry: return
+    if not (message.from_user.id == OWNER_ID or await db.admin_exist(message.from_user.id)):
+        return
+
+    if _expired(entry):
+        PENDING.pop(key, None)
+        return await message.reply(
+            "⌛ <b>Time expired.</b>\nThe 30-second window has passed. "
+            "Start again from /settings.",
+            quote=True,
+        )
+
+    ok, text, back = await _process_pending(client, message, entry)
+
+    if ok:
+        PENDING.pop(key, None)
+        await message.reply(text, quote=True,
+                            reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"))
+    else:
+        remaining = int(entry["deadline"] - time.time())
+        await message.reply(
+            f"{text}\n\n⏱ <i>Still have {remaining}s — try again.</i>",
+            quote=True, reply_markup=back_kb(back, "« ᴄᴀɴᴄᴇʟ"),
+        )
