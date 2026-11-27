@@ -2,6 +2,7 @@
 import base64
 import re
 import asyncio
+import time as _time
 from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus
 from config import *
@@ -145,12 +146,13 @@ def get_readable_time(seconds: int) -> str:
 
 def get_exp_time(seconds):
     periods = [('days', 86400), ('hours', 3600), ('mins', 60), ('secs', 1)]
-    result = ''
+    parts = []
+    seconds = int(seconds)
     for name, secs in periods:
         if seconds >= secs:
             v, seconds = divmod(seconds, secs)
-            result += f'{int(v)} {name}'
-    return result or "0 secs"
+            parts.append(f'{v} {name}')
+    return ' '.join(parts) or "0 secs"
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -162,7 +164,36 @@ async def get_shortlink(url, api, link):
 
 
 # ═══════════════════════════════════════════════════════════════════════
+#  /request FLOOD CONTROL  (in-memory, resets on bot restart)
+# ═══════════════════════════════════════════════════════════════════════
+REQUEST_LIMIT  = 3        # max requests per window
+REQUEST_WINDOW = 3600     # window in seconds (1 hour)
+_request_log = {}         # {user_id: [timestamps]}
+
+
+async def is_request_flood(user_id: int) -> bool:
+    """True if the user already used up their requests in the current window."""
+    now = _time.time()
+    stamps = [t for t in _request_log.get(user_id, []) if now - t < REQUEST_WINDOW]
+    _request_log[user_id] = stamps
+    return len(stamps) >= REQUEST_LIMIT
+
+
+async def log_request_attempt(user_id: int):
+    """Record one request for the user."""
+    _request_log.setdefault(user_id, []).append(_time.time())
+
+
+# ═══════════════════════════════════════════════════════════════════════
 #  FILTERS
 # ═══════════════════════════════════════════════════════════════════════
-subscribed = filters.create(is_subscribed)
+async def check_subscribed(flt, client, update):
+    try:
+        return await is_subscribed(client, update.from_user.id)
+    except Exception as e:
+        print(f"! Exception in check_subscribed: {e}")
+        return False
+
+
+subscribed = filters.create(check_subscribed)
 admin = filters.create(check_admin)
