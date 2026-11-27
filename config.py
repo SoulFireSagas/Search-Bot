@@ -23,15 +23,15 @@ DB_NAME = os.environ.get("DATABASE_NAME", 'ALYA-ARC')
 BAN_SUPPORT = os.environ.get("BAN_SUPPORT", "https://t.me/SSbotz_Support")
 TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "200"))
 #--------------------------------------------
-START_PIC = os.environ.get("START_PIC", "http://postimg.cc/N5MdCFdd")
-FORCE_PIC = os.environ.get("FORCE_PIC", "http://postimg.cc/hQ1PT15M")
-HELP_PIC = os.environ.get("HELP_PIC", "http://postimg.cc/8sy34kFt")
-FS_PIC = os.environ.get("FS_PIC", "http://postimg.cc/hQ1PT15M")
+START_PIC = os.environ.get("START_PIC", "img/start.jpg")
+FORCE_PIC = os.environ.get("FORCE_PIC", "img/fsub.jpg")
+HELP_PIC = os.environ.get("HELP_PIC", "img/help.jpg")
+FS_PIC = os.environ.get("FS_PIC", "img/fsub.jpg")
 
 #--------------------------------------------
 SHORT_MSG = "<b>📊 ʜᴇʏ ʙʀᴏ/sɪs,\n\n‼️ ɢᴇᴛ ᴀʟʟ ꜰɪʟᴇꜱ ɪɴ ᴀ ꜱɪɴɢʟᴇ ʟɪɴᴋ ‼️\n\n⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..</b>"
 NON_SHORT_MSG = '⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..'
-SHORTENER_PIC = os.environ.get("SHORTENER_PIC", "https://postimg.cc/9zqk4K99")
+SHORTENER_PIC = os.environ.get("SHORTENER_PIC", "img/shortner.jpg")
 
 #--------------------------------------------
 
