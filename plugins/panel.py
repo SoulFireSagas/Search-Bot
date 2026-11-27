@@ -116,8 +116,7 @@ async def build_main_panel():
             f"🛡 Pʀᴏᴛᴇᴄᴛ: {mark(protect_on)}",
             callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
          InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats")],
-        [InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ", callback_data="settings"),
-         InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
+        [InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
