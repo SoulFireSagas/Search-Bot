@@ -20,30 +20,42 @@ from helper_func import get_exp_time, get_readable_time, admin
 PENDING = {}
 PENDING_TTL = 30
 
-def _set_pending(chat_id, user_id, action, extra=None):
+
+def _set_pending(chat_id, user_id, action, extra=None, msg_id=None):
     PENDING[(chat_id, user_id)] = {
-        "action": action, "extra": extra or {},
+        "action": action,
+        "extra": extra or {},
+        "msg_id": msg_id,                       # panel message to edit in place
         "deadline": time.time() + PENDING_TTL,
     }
+
 
 def _expired(entry):
     return time.time() > entry["deadline"]
 
+
 def _try_int(s):
-    try:    return int(s.strip())
-    except: return None
+    try:
+        return int(s.strip())
+    except Exception:
+        return None
 
 
 # ═══════════════════════════════════════════════════════════════════════
 #  HELPERS
 # ═══════════════════════════════════════════════════════════════════════
-def mark(b): return "✅ ON" if b else "❌ OFF"
+def mark(b):
+    return "✅ ON" if b else "❌ OFF"
+
+
 def short(s, n=60):
     s = str(s)
     return s if len(s) <= n else s[:n] + "…"
 
+
 def back_kb(target, label="« ʙᴀᴄᴋ"):
     return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=target)]])
+
 
 async def safe_edit(query, text, markup=None, disable_preview=True):
     try:
@@ -52,6 +64,33 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
         )
     except MessageNotModified:
         pass
+
+
+async def _render_panel_by_key(client, key):
+    """Return (text, markup) for a given panel key — used to re-render after pending input."""
+    if key == "settings":
+        return await build_main_panel()
+    if key == "p_admin":
+        return await _admins_panel_text()
+    if key == "p_fsub":
+        return await _fsub_panel(client)
+    if key == "p_caption":
+        return await _caption_panel()
+    if key == "p_button":
+        return await _button_panel()
+    if key == "p_shortener":
+        return await _shortener_panel()
+    if key == "p_verification":
+        return await _verification_panel()
+    if key == "p_autodel":
+        return await _autodel_panel()
+    if key == "p_bans":
+        return await _bans_panel(client)
+    if key == "p_premium":
+        return await _premium_panel(client)
+    if key == "p_stats":
+        return await _stats_panel(client)
+    return await build_main_panel()
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -74,10 +113,10 @@ async def build_main_panel():
          InlineKeyboardButton("🚫 Bᴀɴ",   callback_data="p_bans"),
          InlineKeyboardButton("💎 Pʀᴇᴍ",  callback_data="p_premium")],
         [InlineKeyboardButton(
-            f"🛡 PC: {mark(protect_on)}",
+            f"🛡 Pʀᴏᴛᴇᴄᴛ: {mark(protect_on)}",
             callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
          InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats")],
-        [InlineKeyboardButton("🔄 Rᴇғ",  callback_data="settings"),
+        [InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ", callback_data="settings"),
          InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
@@ -352,8 +391,10 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
         caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>\nToo long — attached as .txt.",
         reply_to_message_id=reply_to,
     )
-    try: os.remove(fname)
-    except: pass
+    try:
+        os.remove(fname)
+    except Exception:
+        pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -436,7 +477,8 @@ async def _process_pending(client, message, entry):
         return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
 
     if action == "caption_set":
-        if not text: return False, "❌ Caption cannot be empty.", "p_caption"
+        if not text:
+            return False, "❌ Caption cannot be empty.", "p_caption"
         await db.set_custom_caption(text)
         return True, "✅ Caption updated.", "p_caption"
 
@@ -444,7 +486,7 @@ async def _process_pending(client, message, entry):
         if "|" not in text:
             return False, "❌ Format: <code>Text | https://t.me/link</code>", "p_button"
         label, url = [x.strip() for x in text.split("|", 1)]
-        if not label or not url.startswith(("http://","https://","tg://")):
+        if not label or not url.startswith(("http://", "https://", "tg://")):
             return False, "❌ Invalid text or URL.", "p_button"
         await db.set_button(label, url)
         return True, "✅ Button updated.", "p_button"
@@ -453,7 +495,7 @@ async def _process_pending(client, message, entry):
         if "|" not in text:
             return False, "❌ Format: <code>API | URL</code>", "p_shortener"
         api, url = [x.strip() for x in text.split("|", 1)]
-        if not url.startswith(("http://","https://")):
+        if not url.startswith(("http://", "https://")):
             return False, "❌ URL must start http(s)://", "p_shortener"
         old = await db.get_shortener_cfg()
         tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
@@ -461,7 +503,7 @@ async def _process_pending(client, message, entry):
         return True, "✅ Shortener API+URL saved.", "p_shortener"
 
     if action == "shtr_tut":
-        if not text.startswith(("http://","https://")):
+        if not text.startswith(("http://", "https://")):
             return False, "❌ Must start http(s)://", "p_shortener"
         old = await db.get_shortener_cfg()
         if old["api"] == "Not Set" or old["url"] == "Not Set":
@@ -473,7 +515,7 @@ async def _process_pending(client, message, entry):
         if "|" not in text:
             return False, "❌ Format: <code>API | URL</code>", "p_verification"
         api, url = [x.strip() for x in text.split("|", 1)]
-        if not url.startswith(("http://","https://")):
+        if not url.startswith(("http://", "https://")):
             return False, "❌ URL must start http(s)://", "p_verification"
         old = await db.get_verification_cfg()
         tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
@@ -481,7 +523,7 @@ async def _process_pending(client, message, entry):
         return True, "✅ Verification API+URL saved.", "p_verification"
 
     if action == "vry_tut":
-        if not text.startswith(("http://","https://")):
+        if not text.startswith(("http://", "https://")):
             return False, "❌ Must start http(s)://", "p_verification"
         old = await db.get_verification_cfg()
         if old["api"] == "Not Set" or old["url"] == "Not Set":
@@ -522,16 +564,20 @@ async def _process_pending(client, message, entry):
 
     if action == "ban_add":
         ids = text.split()
-        if not ids: return False, "❌ No IDs given.", "p_bans"
+        if not ids:
+            return False, "❌ No IDs given.", "p_bans"
         added, skipped = 0, 0
         for tok in ids:
             uid = _try_int(tok)
             if uid is None or len(str(abs(uid))) < 6:
-                skipped += 1; continue
+                skipped += 1
+                continue
             if await db.admin_exist(uid) or uid == OWNER_ID:
-                skipped += 1; continue
+                skipped += 1
+                continue
             if await db.ban_user_exist(uid):
-                skipped += 1; continue
+                skipped += 1
+                continue
             await db.add_ban_user(uid)
             added += 1
         return True, f"✅ Banned {added}, skipped {skipped}.", "p_bans"
@@ -548,15 +594,18 @@ async def _process_pending(client, message, entry):
         removed = 0
         for uid in ids:
             if await db.ban_user_exist(uid):
-                await db.del_ban_user(uid); removed += 1
+                await db.del_ban_user(uid)
+                removed += 1
         return True, f"✅ Unbanned {removed}.", "p_bans"
 
     if action == "prem_add":
         parts = text.split()
         if len(parts) != 3:
             return False, "❌ Format: <code>user_id value unit</code>", "p_premium"
-        uid = _try_int(parts[0]); val = _try_int(parts[1]); unit = parts[2].lower()
-        if uid is None or val is None or unit not in ("s","m","h","d","y"):
+        uid = _try_int(parts[0])
+        val = _try_int(parts[1])
+        unit = parts[2].lower()
+        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
             return False, "❌ Invalid format. Unit: s/m/h/d/y", "p_premium"
         from database.db_premium import add_premium
         exp = await add_premium(uid, val, unit)
@@ -574,7 +623,8 @@ async def _process_pending(client, message, entry):
 async def pending_input_handler(client: Client, message: Message):
     key = (message.chat.id, message.from_user.id)
     entry = PENDING.get(key)
-    if not entry: return
+    if not entry:
+        return
     if not (message.from_user.id == OWNER_ID or await db.admin_exist(message.from_user.id)):
         return
 
@@ -588,13 +638,41 @@ async def pending_input_handler(client: Client, message: Message):
 
     ok, text, back = await _process_pending(client, message, entry)
 
-    if ok:
-        PENDING.pop(key, None)
-        await message.reply(text, quote=True,
-                            reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"))
+    # consume pending + delete the user's raw input
+    PENDING.pop(key, None)
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    msg_id = entry.get("msg_id")
+    if msg_id:
+        try:
+            # 1) show result on the SAME panel message
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text,
+                reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
+            )
+            # 2) brief pause so the user sees the ✅/❌
+            await asyncio.sleep(1.2)
+            # 3) re-render the parent panel on the SAME message
+            text2, kb2 = await _render_panel_by_key(client, back)
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text2,
+                reply_markup=kb2,
+                disable_web_page_preview=True,
+            )
+        except MessageNotModified:
+            pass
+        except Exception as e:
+            print(f"[pending edit] {e}")
     else:
-        remaining = int(entry["deadline"] - time.time())
+        # fallback for legacy pending entries without msg_id
         await message.reply(
-            f"{text}\n\n⏱ <i>Still have {remaining}s — try again.</i>",
-            quote=True, reply_markup=back_kb(back, "« ᴄᴀɴᴄᴇʟ"),
+            text, quote=True,
+            reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
         )
