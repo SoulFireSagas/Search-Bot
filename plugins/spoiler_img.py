@@ -1,50 +1,55 @@
+# plugins/spoiler_img.py
+from pyrogram import Client, filters
+from pyrogram.types import Message
+
+from bot import Bot
+from helper_func import admin
+
+
 @Bot.on_message(filters.private & filters.command(['spoiler', 'hidespoiler']) & admin)
 async def spoiler_photo(bot: Bot, message: Message):
-    # Check if user replied to a photo
     if not message.reply_to_message:
-        await message.reply_text(
-            "**Usage:**\n"
-            "Reply to a photo with `/spoiler` to resend it as hidden content\n\n"
-            "Or send /spoiler with a photo directly"
+        return await message.reply_text(
+            "<b>Usage:</b>\n"
+            "Reply to a photo with <code>/spoiler</code> to resend it as hidden content."
         )
-        return
-    
-    # Handle replied photo
-    if message.reply_to_message.photo:
+
+    rm = message.reply_to_message
+
+    if rm.photo:
         try:
-            await message.reply_to_message.copy(
+            await rm.copy(
                 message.chat.id,
-                reply_to_message_id=message.reply_to_message.id,
-                has_spoiler=True
+                reply_to_message_id=rm.id,
+                has_spoiler=True,
             )
         except Exception as e:
-            await message.reply_text(f"❌ Failed to send spoiler: {e}")
-    
-    # Handle replied document (if it's an image)
-    elif message.reply_to_message.document:
-        mime_type = message.reply_to_message.document.mime_type or ""
-        if mime_type.startswith('image/'):
+            await message.reply_text(f"❌ Failed: {e}")
+
+    elif rm.document:
+        mime = rm.document.mime_type or ""
+        if mime.startswith("image/"):
             try:
-                await message.reply_to_message.copy(
+                await rm.copy(
                     message.chat.id,
-                    reply_to_message_id=message.reply_to_message.id,
-                    has_spoiler=True
+                    reply_to_message_id=rm.id,
+                    has_spoiler=True,
                 )
             except Exception as e:
-                await message.reply_text(f"❌ Failed to send spoiler: {e}")
+                await message.reply_text(f"❌ Failed: {e}")
         else:
-            await message.reply_text("❌ Please reply to an image file")
+            await message.reply_text("❌ Please reply to an image file.")
     else:
-        await message.reply_text("❌ Please reply to a photo or image file")
+        await message.reply_text("❌ Please reply to a photo or image file.")
 
-# Handle when user sends /spoiler with a photo directly
-@Bot.on_message(filters.private & filters.command('spoiler') & admin & filters.photo)
+
+@Bot.on_message(filters.private & admin & filters.command('spoiler') & filters.photo)
 async def spoiler_direct_photo(bot: Bot, message: Message):
     try:
         await message.copy(
             message.chat.id,
             reply_to_message_id=message.id,
-            has_spoiler=True
+            has_spoiler=True,
         )
     except Exception as e:
-        await message.reply_text(f"❌ Failed to send spoiler: {e}")
+        await message.reply_text(f"❌ Failed: {e}")
