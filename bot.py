@@ -20,8 +20,10 @@ import logging
 logging.getLogger("apscheduler").setLevel(logging.WARNING)
 
 scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
-scheduler.add_job(remove_expired_users, "interval", seconds=10)
-
+scheduler.add_job(
+    remove_expired_users, "interval", seconds=300,
+    misfire_grace_time=60, coalesce=True, max_instances=1,
+)
 # Reset verify count for all users daily at 00:00 IST
 async def daily_reset_task():
     try:
