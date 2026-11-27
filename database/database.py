@@ -243,11 +243,16 @@ class SS_BOTZ:
         return (await self.get_del_timer()) > 0
 
     async def toggle_auto_delete(self, enable: bool):
+        """ON → restore saved timer. OFF → remember current value, then set 0."""
         if enable:
             saved = await self.get_del_timer_saved()
             await self._set_settings({"del_timer": saved})
         else:
-            await self._set_settings({"del_timer": 0})
+            cur = await self.get_del_timer()
+            patch = {"del_timer": 0}
+            if cur > 0:
+                patch["del_timer_saved"] = cur
+            await self._set_settings(patch)
 
     async def set_fs_timer(self, value: int):
         value = int(value)
@@ -265,11 +270,16 @@ class SS_BOTZ:
         return int(doc.get("forcesub_exp_saved", DEFAULT_FS_EXPIRY_TIMER))
 
     async def toggle_fs_timer(self, enable: bool):
+        """ON → restore saved expiry. OFF → remember current value, then set 0."""
         if enable:
             saved = await self.get_fs_timer_saved()
             await self._set_settings({"forcesub_exp": saved})
         else:
-            await self._set_settings({"forcesub_exp": 0})
+            cur = await self.get_fs_timer()
+            patch = {"forcesub_exp": 0}
+            if cur > 0:
+                patch["forcesub_exp_saved"] = cur
+            await self._set_settings(patch)
 
     # ═════════════════════════════════════════════════════════════════
     #  PROTECT CONTENT
