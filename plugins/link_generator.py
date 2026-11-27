@@ -1,11 +1,12 @@
 # plugins/link_generator.py
 import asyncio
 from pyrogram import Client, filters
-from pyrogram.types import (
-    Message, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove,
-)
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, ReplyKeyboardRemove
 from bot import Bot
 from helper_func import encode, get_message_id, admin
+import time
+from pyrogram.errors import FloodWait
+
 
 
 
