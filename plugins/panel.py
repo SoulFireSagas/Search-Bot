@@ -15,7 +15,7 @@ from helper_func import get_exp_time, get_readable_time, admin
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PENDING INPUT STORE (30-second window)
+#  PENDING INPUT
 # ═══════════════════════════════════════════════════════════════════════
 PENDING = {}
 PENDING_TTL = 30
@@ -55,27 +55,30 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN PANEL
+#  MAIN PANEL — 3 columns
 # ═══════════════════════════════════════════════════════════════════════
 async def build_main_panel():
+    protect_on = await db.get_protect_content()
     text = (
         "<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs</b>\n\n"
-        "<blockquote>Pick a section below to manage.</blockquote>"
+        "<blockquote>Tap a section to manage.</blockquote>"
     )
     kb = [
-        [InlineKeyboardButton("👤 Aᴅᴍɪɴs",      callback_data="p_admin"),
-         InlineKeyboardButton("📢 Fᴏʀᴄᴇ-Sᴜʙ",   callback_data="p_fsub")],
-        [InlineKeyboardButton("📝 Cᴀᴘᴛɪᴏɴ",      callback_data="p_caption"),
-         InlineKeyboardButton("🔘 Bᴜᴛᴛᴏɴ",       callback_data="p_button")],
-        [InlineKeyboardButton("🔗 Sʜᴏʀᴛᴇɴᴇʀ",   callback_data="p_shortener"),
-         InlineKeyboardButton("✅ Vᴇʀɪғɪᴄᴀᴛɪᴏɴ", callback_data="p_verification")],
-        [InlineKeyboardButton("⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ",  callback_data="p_autodel"),
-         InlineKeyboardButton("📢 F-S Exᴘɪʀʏ",   callback_data="p_fsexp")],
-        [InlineKeyboardButton("🚫 Bᴀɴ Lɪsᴛ",     callback_data="p_bans"),
-         InlineKeyboardButton("💎 Pʀᴇᴍɪᴜᴍ",      callback_data="p_premium")],
-        [InlineKeyboardButton("📊 Sᴛᴀᴛs",        callback_data="p_stats")],
-        [InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ",      callback_data="settings"),
-         InlineKeyboardButton("✖ Cʟᴏsᴇ",         callback_data="close")],
+        [InlineKeyboardButton("👤 Aᴅᴍ",  callback_data="p_admin"),
+         InlineKeyboardButton("📢 Fsᴜʙ", callback_data="p_fsub"),
+         InlineKeyboardButton("📝 Cᴀᴘ",  callback_data="p_caption")],
+        [InlineKeyboardButton("🔘 Bᴛɴ",   callback_data="p_button"),
+         InlineKeyboardButton("🔗 Sʜʀ",   callback_data="p_shortener"),
+         InlineKeyboardButton("✅ Vᴇʀ",   callback_data="p_verification")],
+        [InlineKeyboardButton("⏱ Aᴜᴛᴏ-D", callback_data="p_autodel"),
+         InlineKeyboardButton("🚫 Bᴀɴ",   callback_data="p_bans"),
+         InlineKeyboardButton("💎 Pʀᴇᴍ",  callback_data="p_premium")],
+        [InlineKeyboardButton(
+            f"🛡 PC: {mark(protect_on)}",
+            callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
+         InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats")],
+        [InlineKeyboardButton("🔄 Rᴇғ",  callback_data="settings"),
+         InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
@@ -87,7 +90,7 @@ async def settings_cmd(client: Client, message: Message):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: ADMINS
+#  ADMINS
 # ═══════════════════════════════════════════════════════════════════════
 async def _admins_panel_text():
     admins = await db.get_all_admins()
@@ -106,10 +109,14 @@ async def _admins_panel_text():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: FORCE-SUB
+#  FORCE-SUB  (with embedded expiry)
 # ═══════════════════════════════════════════════════════════════════════
 async def _fsub_panel(client: Client):
     channels = await db.show_channels()
+    fs_on = (await db.get_fs_timer()) > 0
+    fs_t = await db.get_fs_timer()
+    fs_saved = await db.get_fs_timer_saved()
+
     if not channels:
         body = "<i>— no channels —</i>"
     else:
@@ -118,30 +125,48 @@ async def _fsub_panel(client: Client):
             try:
                 chat = await client.get_chat(cid)
                 mode = await db.get_channel_mode(cid)
-                tag = "🟢 Request ON " if mode == "on" else "🔴 Request OFF"
+                tag = "🟢 ON " if mode == "on" else "🔴 OFF"
                 lines.append(f"{tag} · <b>{chat.title}</b> · <code>{cid}</code>")
             except Exception:
                 lines.append(f"⚠️ <code>{cid}</code> (unavailable)")
         body = "\n".join(lines)
 
+    fs_detail = (
+        f"✅ ON — invite links expire after <b>{fs_t}s</b> ({get_exp_time(fs_t)})."
+        if fs_on else
+        f"❌ OFF — invite links never expire.\n"
+        f"   <i>Saved: {fs_saved}s ({get_exp_time(fs_saved)}) — restores on Enable.</i>"
+    )
+
     text = (
         f"<b>📢 Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟs ({len(channels)})</b>\n\n"
         f"<blockquote expandable>{body}</blockquote>\n\n"
         f"<b>Wʜᴀᴛ ᴛʜᴇ ᴄᴏʟᴏʀs ᴍᴇᴀɴ:</b>\n"
-        f"🟢 <b>Request ON</b> — users can request to join; request counts as subscribed.\n"
-        f"🔴 <b>Request OFF</b> — user must actually join the channel."
+        f"🟢 Request ON — join-request counts as subscribed.\n"
+        f"🔴 Request OFF — must actually join.\n\n"
+        f"<b>📢 Iɴᴠɪᴛᴇ Lɪɴᴋ Exᴘɪʀʏ</b>\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(fs_on)}\n"
+        f"<b>Tɪᴍᴇʀ:</b> <code>{fs_t}s</code> "
+        f"(<code>{get_exp_time(fs_t)}</code>)\n\n"
+        f"{fs_detail}\n"
+        f"<b>Rᴀɴɢᴇ:</b> <code>60s</code> to <code>79200s</code></blockquote>"
     )
+
     kb = [
         [InlineKeyboardButton("➕ Aᴅᴅ Cʜᴀɴɴᴇʟ", callback_data="p_fsub_add"),
          InlineKeyboardButton("➖ Rᴇᴍᴏᴠᴇ", callback_data="p_fsub_rm")],
-        [InlineKeyboardButton("🔀 Tᴏɢɢʟᴇ Pᴇʀ-Cʜᴀɴɴᴇʟ Mᴏᴅᴇ", callback_data="p_fsub_mode")],
+        [InlineKeyboardButton("🔀 Tᴏɢɢʟᴇ Mᴏᴅᴇ", callback_data="p_fsub_mode")],
+        [InlineKeyboardButton(
+            "❌ Disable Expiry" if fs_on else "✅ Enable Expiry",
+            callback_data=f"toggle_fs_timer_{'off' if fs_on else 'on'}")],
+        [InlineKeyboardButton("✏️ Change Expiry", callback_data="p_fs_set")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: CAPTION
+#  CAPTION
 # ═══════════════════════════════════════════════════════════════════════
 async def _caption_panel():
     cap = await db.get_custom_caption()
@@ -150,10 +175,10 @@ async def _caption_panel():
     text = (
         f"<b>📝 Cᴀᴘᴛɪᴏɴ Sᴇᴛᴛɪɴɢs</b>\n\n"
         f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(not hide)}\n"
-        f"<b>Cᴜʀʀᴇɴᴛ ᴄᴀᴘᴛɪᴏɴ:</b>\n<code>{preview}</code></blockquote>\n\n"
+        f"<b>Cᴜʀʀᴇɴᴛ:</b>\n<code>{preview}</code></blockquote>\n\n"
         f"<b>Wʜᴀᴛ ᴛʜᴇ ᴛᴏɢɢʟᴇ ᴅᴏᴇs:</b>\n"
-        f"✅ ON → custom caption is appended to every file.\n"
-        f"❌ OFF → files send with their original caption only."
+        f"✅ ON → custom caption appended to every file.\n"
+        f"❌ OFF → files send with original caption only."
     )
     kb = [
         [InlineKeyboardButton(f"🙈 Hɪᴅᴇ Cᴀᴘᴛɪᴏɴ: {mark(hide)}",
@@ -165,7 +190,7 @@ async def _caption_panel():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: CHANNEL BUTTON
+#  CHANNEL BUTTON
 # ═══════════════════════════════════════════════════════════════════════
 async def _button_panel():
     data = await db.get_button()
@@ -175,7 +200,7 @@ async def _button_panel():
         f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
         f"<b>Tᴇxᴛ:</b> <code>{data['text']}</code>\n"
         f"<b>URL:</b> <code>{data['url']}</code></blockquote>\n\n"
-        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> an inline button added under every delivered file."
+        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> inline button under every delivered file."
     )
     kb = [
         [InlineKeyboardButton(f"🔘 Tᴏɢɢʟᴇ: {mark(on)}",
@@ -187,7 +212,7 @@ async def _button_panel():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: SHORTENER (no timer)
+#  SHORTENER
 # ═══════════════════════════════════════════════════════════════════════
 async def _shortener_panel():
     cfg = await db.get_shortener_cfg()
@@ -198,20 +223,20 @@ async def _shortener_panel():
         f"<b>API:</b> <code>{cfg['api']}</code>\n"
         f"<b>URL:</b> <code>{cfg['url']}</code>\n"
         f"<b>Tᴜᴛᴏʀɪᴀʟ:</b> <code>{cfg['tutorial']}</code></blockquote>\n\n"
-        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> when ON, file links are wrapped through your shortener before delivery."
+        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> when ON, file links are wrapped through your shortener."
     )
     kb = [
-        [InlineKeyboardButton(f"🔗 Sʜᴏʀᴛᴇɴᴇʀ: {mark(on)}",
+        [InlineKeyboardButton(f"🔗 Sʜᴏʀᴛ: {mark(on)}",
                               callback_data=f"toggle_shortner_{'off' if on else 'on'}")],
         [InlineKeyboardButton("✏️ Sᴇᴛ API+URL", callback_data="p_shtr_api"),
-         InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ", callback_data="p_shtr_tut")],
+         InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛ", callback_data="p_shtr_tut")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: VERIFICATION (own API/URL/tutorial + timer)
+#  VERIFICATION
 # ═══════════════════════════════════════════════════════════════════════
 async def _verification_panel():
     cfg = await db.get_verification_cfg()
@@ -225,13 +250,13 @@ async def _verification_panel():
         f"<b>Tᴜᴛᴏʀɪᴀʟ:</b> <code>{cfg['tutorial']}</code>\n"
         f"<b>Tᴏᴋᴇɴ Vᴀʟɪᴅɪᴛʏ:</b> <code>{get_exp_time(expiry)}</code> "
         f"(<code>{expiry}s</code>)</blockquote>\n\n"
-        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> when ON, non-premium users must pass one shortlink before receiving files."
+        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b> when ON, non-premium users must pass one shortlink."
     )
     kb = [
         [InlineKeyboardButton(f"✅ Vᴇʀɪғʏ: {mark(on)}",
                               callback_data=f"toggle_verification_{'off' if on else 'on'}")],
         [InlineKeyboardButton("✏️ Sᴇᴛ API+URL", callback_data="p_vry_api"),
-         InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ", callback_data="p_vry_tut")],
+         InlineKeyboardButton("🎓 Sᴇᴛ Tᴜᴛ", callback_data="p_vry_tut")],
         [InlineKeyboardButton("⏱ Sᴇᴛ Exᴘɪʀʏ", callback_data="p_vry_exp")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
@@ -239,16 +264,19 @@ async def _verification_panel():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: AUTO-DELETE (files only)
+#  AUTO-DELETE
 # ═══════════════════════════════════════════════════════════════════════
 async def _autodel_panel():
     on = await db.get_auto_delete_status()
     t = await db.get_del_timer()
+    saved = await db.get_del_timer_saved()
     detail = (
-        f"✅ ON — every delivered file is deleted after <b>{t}s</b>."
+        f"✅ ON — every delivered file is deleted after <b>{t}s</b> "
+        f"({get_exp_time(t)})."
         if on else
-        "❌ OFF — delivered files are never auto-deleted.\n"
-        "   <i>(0 seconds = OFF)</i>"
+        f"❌ OFF — delivered files are never auto-deleted.\n"
+        f"   <i>Saved timer: {saved}s ({get_exp_time(saved)}) — "
+        f"restores on Enable.</i>"
     )
     text = (
         f"<b>⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ Fɪʟᴇs</b>\n\n"
@@ -256,42 +284,21 @@ async def _autodel_panel():
         f"<b>Tɪᴍᴇʀ:</b> <code>{t}s</code> "
         f"(<code>{get_exp_time(t)}</code>)</blockquote>\n\n"
         f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b>\n{detail}\n\n"
-        f"<b>Nᴏᴛᴇ:</b> this is only for files/messages. Force-sub link expiry has its own section."
+        f"<b>Rᴀɴɢᴇ:</b> <code>60s</code> to <code>79200s</code> "
+        f"(1 min – 22 hrs)."
     )
     kb = [
-        [InlineKeyboardButton(f"⏱ Aᴜᴛᴏ-Dᴇʟ: {mark(on)}",
-                              callback_data=f"toggle_auto_delete_{'off' if on else 'on'}")],
-        [InlineKeyboardButton("✏️ Sᴇᴛ Tɪᴍᴇ", callback_data="p_dlt_set")],
+        [InlineKeyboardButton(
+            "❌ Dɪsᴀʙʟᴇ" if on else "✅ Eɴᴀʙʟᴇ",
+            callback_data=f"toggle_auto_delete_{'off' if on else 'on'}")],
+        [InlineKeyboardButton("✏️ Cʜᴀɴɢᴇ", callback_data="p_dlt_set")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: FORCE-SUB LINK EXPIRY (no toggle)
-# ═══════════════════════════════════════════════════════════════════════
-async def _fsexp_panel():
-    t = await db.get_fs_timer()
-    detail = (
-        f"Invite links expire after <b>{t}s</b> ({get_exp_time(t)})."
-        if t > 0 else
-        "Invite links <b>never expire</b>."
-    )
-    text = (
-        f"<b>📢 Fᴏʀᴄᴇ-Sᴜʙ Lɪɴᴋ Exᴘɪʀʏ</b>\n\n"
-        f"<blockquote><b>Tɪᴍᴇʀ:</b> <code>{t}s</code></blockquote>\n\n"
-        f"<b>Wʜᴀᴛ ɪᴛ ᴅᴏᴇs:</b>\n{detail}\n\n"
-        f"<b>Nᴏᴛᴇ:</b> this is only for the <i>join links</i> shown to unsubscribed users."
-    )
-    kb = [
-        [InlineKeyboardButton("✏️ Sᴇᴛ Tɪᴍᴇ", callback_data="p_fs_set")],
-        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
-    ]
-    return text, InlineKeyboardMarkup(kb)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  SECTION: BANS
+#  BANS
 # ═══════════════════════════════════════════════════════════════════════
 async def _bans_panel(client: Client):
     banned = await db.get_ban_users()
@@ -301,7 +308,7 @@ async def _bans_panel(client: Client):
     )
     kb = [
         [InlineKeyboardButton("📄 Vɪᴇᴡ Lɪsᴛ", callback_data="p_ban_list")],
-        [InlineKeyboardButton("➕ Bᴀɴ Usᴇʀ", callback_data="p_ban_add"),
+        [InlineKeyboardButton("➕ Bᴀɴ", callback_data="p_ban_add"),
          InlineKeyboardButton("➖ Uɴʙᴀɴ", callback_data="p_ban_rm")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
@@ -338,13 +345,11 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
 
     fname = f"banlist_{int(time.time())}.txt"
     with open(fname, "w", encoding="utf-8") as f:
-        f.write(f"Ban list — {len(banned)} users\n"
-                f"Generated: {datetime.now().isoformat()}\n\n")
+        f.write(f"Ban list — {len(banned)} users\nGenerated: {datetime.now().isoformat()}\n\n")
         f.write("\n".join(lines))
     await client.send_document(
         chat_id, fname,
-        caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>\n"
-                f"Too long to show inline — attached as .txt.",
+        caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>\nToo long — attached as .txt.",
         reply_to_message_id=reply_to,
     )
     try: os.remove(fname)
@@ -352,10 +357,10 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: PREMIUM
+#  PREMIUM
 # ═══════════════════════════════════════════════════════════════════════
 async def _premium_panel(client: Client):
-    from database.db_premium import collection, list_premium_users
+    from database.db_premium import list_premium_users
     active = await list_premium_users()
     text = (
         f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(active)})</b>\n\n"
@@ -371,7 +376,7 @@ async def _premium_panel(client: Client):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SECTION: STATS
+#  STATS
 # ═══════════════════════════════════════════════════════════════════════
 async def _stats_panel(client: Client):
     users = await db.full_userbase()
@@ -416,7 +421,7 @@ async def _process_pending(client, message, entry):
         if cid is None or not str(cid).startswith("-100"):
             return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
         if await db.channel_exist(cid):
-            return False, f"⚠️ Already exists.", "p_fsub"
+            return False, "⚠️ Already exists.", "p_fsub"
         try:
             chat = await client.get_chat(cid)
             from pyrogram.enums import ChatMemberStatus, ChatType
@@ -449,7 +454,7 @@ async def _process_pending(client, message, entry):
             return False, "❌ Format: <code>API | URL</code>", "p_shortener"
         api, url = [x.strip() for x in text.split("|", 1)]
         if not url.startswith(("http://","https://")):
-            return False, "❌ URL must start with http(s)://", "p_shortener"
+            return False, "❌ URL must start http(s)://", "p_shortener"
         old = await db.get_shortener_cfg()
         tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
         await db.set_shortener_cfg(api, url, tut)
@@ -495,6 +500,10 @@ async def _process_pending(client, message, entry):
         n = _try_int(text)
         if n is None or n < 0:
             return False, "❌ Send ≥ 0 seconds.", "p_autodel"
+        if 0 < n < 60:
+            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_autodel"
+        if n > 79200:
+            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_autodel"
         await db.set_del_timer(n)
         state = "ON" if n > 0 else "OFF"
         return True, f"✅ Auto-delete {state} — <code>{n}s</code>.", "p_autodel"
@@ -502,10 +511,14 @@ async def _process_pending(client, message, entry):
     if action == "fs_set":
         n = _try_int(text)
         if n is None or n < 0:
-            return False, "❌ Send ≥ 0 seconds.", "p_fsexp"
+            return False, "❌ Send ≥ 0 seconds.", "p_fsub"
+        if 0 < n < 60:
+            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_fsub"
+        if n > 79200:
+            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_fsub"
         await db.set_fs_timer(n)
         state = f"{n}s" if n > 0 else "never expire"
-        return True, f"✅ F-S link expiry: {state}.", "p_fsexp"
+        return True, f"✅ F-S link expiry: {state}.", "p_fsub"
 
     if action == "ban_add":
         ids = text.split()
@@ -555,7 +568,7 @@ async def _process_pending(client, message, entry):
 @Bot.on_message(filters.private & filters.text & ~filters.command([
     "start", "help", "settings", "plan", "myplan", "request",
     "ban", "unban", "banlist", "broadcast", "pbroadcast", "dbroadcast",
-    "batch", "genlink", "custom_batch",
+    "batch", "genlink", "custom_batch", "gl", "gl1",
     "addpremium", "remove_premium", "premium_users",
 ]))
 async def pending_input_handler(client: Client, message: Message):
