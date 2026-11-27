@@ -29,8 +29,10 @@ async def cb_handler(client: Bot, query: CallbackQuery):
     # ─── PUBLIC NAV ────────────────────────────────────────────
     if data == "close":
         await query.message.delete()
-        try: await query.message.reply_to_message.delete()
-        except: pass
+        try:
+            await query.message.reply_to_message.delete()
+        except Exception:
+            pass
         return
 
     if data == "start":
@@ -106,29 +108,40 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return await query.answer("⛔ Admin only.", show_alert=True)
 
     if data == "settings":
-        t, k = await build_main_panel(); return await safe_edit(query, t, k)
+        t, k = await build_main_panel()
+        return await safe_edit(query, t, k)
 
     # Section panels
     if data == "p_admin":
-        t, k = await _admins_panel_text(); return await safe_edit(query, t, k)
+        t, k = await _admins_panel_text()
+        return await safe_edit(query, t, k)
     if data == "p_fsub":
-        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
+        t, k = await _fsub_panel(client)
+        return await safe_edit(query, t, k)
     if data == "p_caption":
-        t, k = await _caption_panel(); return await safe_edit(query, t, k)
+        t, k = await _caption_panel()
+        return await safe_edit(query, t, k)
     if data == "p_button":
-        t, k = await _button_panel(); return await safe_edit(query, t, k)
+        t, k = await _button_panel()
+        return await safe_edit(query, t, k)
     if data == "p_shortener":
-        t, k = await _shortener_panel(); return await safe_edit(query, t, k)
+        t, k = await _shortener_panel()
+        return await safe_edit(query, t, k)
     if data == "p_verification":
-        t, k = await _verification_panel(); return await safe_edit(query, t, k)
+        t, k = await _verification_panel()
+        return await safe_edit(query, t, k)
     if data == "p_autodel":
-        t, k = await _autodel_panel(); return await safe_edit(query, t, k)
+        t, k = await _autodel_panel()
+        return await safe_edit(query, t, k)
     if data == "p_bans":
-        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+        t, k = await _bans_panel(client)
+        return await safe_edit(query, t, k)
     if data == "p_premium":
-        t, k = await _premium_panel(client); return await safe_edit(query, t, k)
+        t, k = await _premium_panel(client)
+        return await safe_edit(query, t, k)
     if data == "p_stats":
-        t, k = await _stats_panel(client); return await safe_edit(query, t, k)
+        t, k = await _stats_panel(client)
+        return await safe_edit(query, t, k)
 
     # Toggles
     if data.startswith("toggle_"):
@@ -137,30 +150,45 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         field = "_".join(parts[1:-1])
         state = (action == "on")
 
-        if   field == "protect":       await db.toggle_protect_content(state)
-        elif field == "hidecap":       await db.toggle_hide_caption(state)
-        elif field == "button":        await db.toggle_button(state)
-        elif field == "shortner":      await db.toggle_shortner(state)
-        elif field == "verification":  await db.toggle_verification(state)
-        elif field == "auto_delete":   await db.toggle_auto_delete(state)
-        elif field == "fs_timer":      await db.toggle_fs_timer(state)
+        if field == "protect":
+            await db.toggle_protect_content(state)
+        elif field == "hidecap":
+            await db.toggle_hide_caption(state)
+        elif field == "button":
+            await db.toggle_button(state)
+        elif field == "shortner":
+            await db.toggle_shortner(state)
+        elif field == "verification":
+            await db.toggle_verification(state)
+        elif field == "auto_delete":
+            await db.toggle_auto_delete(state)
+        elif field == "fs_timer":
+            await db.toggle_fs_timer(state)
 
-        await query.answer(f"✅ {field.replace('_',' ').title()}: {action.upper()}")
+        await query.answer(f"✅ {field.replace('_', ' ').title()}: {action.upper()}")
 
         # refresh the parent panel
-        if   field == "protect":       t, k = await build_main_panel()
-        elif field == "hidecap":       t, k = await _caption_panel()
-        elif field == "button":        t, k = await _button_panel()
-        elif field == "shortner":      t, k = await _shortener_panel()
-        elif field == "verification":  t, k = await _verification_panel()
-        elif field == "auto_delete":   t, k = await _autodel_panel()
-        elif field == "fs_timer":      t, k = await _fsub_panel(client)
-        else:                          t, k = await build_main_panel()
+        if field == "protect":
+            t, k = await build_main_panel()
+        elif field == "hidecap":
+            t, k = await _caption_panel()
+        elif field == "button":
+            t, k = await _button_panel()
+        elif field == "shortner":
+            t, k = await _shortener_panel()
+        elif field == "verification":
+            t, k = await _verification_panel()
+        elif field == "auto_delete":
+            t, k = await _autodel_panel()
+        elif field == "fs_timer":
+            t, k = await _fsub_panel(client)
+        else:
+            t, k = await build_main_panel()
         return await safe_edit(query, t, k)
 
     # Admin add / remove
     if data == "p_admin_add":
-        _set_pending(query.message.chat.id, uid, "admin_add")
+        _set_pending(query.message.chat.id, uid, "admin_add", msg_id=query.message.id)
         return await safe_edit(query,
             "<b>👤 Aᴅᴅ Aᴅᴍɪɴ</b>\n\n"
             f"Send the user ID to add.\n⏱ You have <b>{PENDING_TTL}s</b>.",
@@ -179,11 +207,12 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         target = int(data.split("_")[-1])
         await db.del_admin(target)
         await query.answer(f"Removed {target}")
-        t, k = await _admins_panel_text(); return await safe_edit(query, t, k)
+        t, k = await _admins_panel_text()
+        return await safe_edit(query, t, k)
 
     # Fsub
     if data == "p_fsub_add":
-        _set_pending(query.message.chat.id, uid, "fsub_add")
+        _set_pending(query.message.chat.id, uid, "fsub_add", msg_id=query.message.id)
         return await safe_edit(query,
             "<b>📢 Aᴅᴅ Cʜᴀɴɴᴇʟ</b>\n\n"
             f"Send the channel ID (e.g. <code>-1001234567890</code>).\n"
@@ -203,7 +232,8 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         cid = int(data.split("_")[-1])
         await db.rem_channel(cid)
         await query.answer(f"Removed {cid}")
-        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
+        t, k = await _fsub_panel(client)
+        return await safe_edit(query, t, k)
 
     if data == "p_fsub_mode":
         channels = await db.show_channels()
@@ -248,7 +278,8 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         mode = "on" if action == "on" else "off"
         await db.set_channel_mode(cid, mode)
         await query.answer(f"Mode: {mode.upper()}")
-        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
+        t, k = await _fsub_panel(client)
+        return await safe_edit(query, t, k)
 
     # Pending setters
     _pending_map = {
@@ -277,7 +308,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
     }
     if data in _pending_map:
         action, back, prompt = _pending_map[data]
-        _set_pending(query.message.chat.id, uid, action)
+        _set_pending(query.message.chat.id, uid, action, msg_id=query.message.id)
         return await safe_edit(query, f"{prompt}\n\n⏱ <b>{PENDING_TTL}s</b>.",
                                back_kb(back))
 
@@ -287,7 +318,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                                     reply_to=query.message.id)
 
     if data == "p_ban_add":
-        _set_pending(query.message.chat.id, uid, "ban_add")
+        _set_pending(query.message.chat.id, uid, "ban_add", msg_id=query.message.id)
         return await safe_edit(query,
             "<b>➕ Bᴀɴ</b>\n\n"
             f"Send user ID(s), space-separated.\n⏱ <b>{PENDING_TTL}s</b>.",
@@ -299,7 +330,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             return await safe_edit(query, "<b>➖ Uɴʙᴀɴ</b>\n\n<i>Empty.</i>",
                                    back_kb("p_bans"))
         if len(banned) > BAN_SPLIT_LIMIT:
-            _set_pending(query.message.chat.id, uid, "unban_all")
+            _set_pending(query.message.chat.id, uid, "unban_all", msg_id=query.message.id)
             return await safe_edit(query,
                 f"<b>➖ Uɴʙᴀɴ</b>\n\nBan list has <b>{len(banned)}</b> (> {BAN_SPLIT_LIMIT}).\n\n"
                 f"Send:\n• <code>all</code> — clear all\n"
@@ -318,13 +349,15 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         for u in await db.get_ban_users():
             await db.del_ban_user(u)
         await query.answer("Cleared all")
-        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+        t, k = await _bans_panel(client)
+        return await safe_edit(query, t, k)
 
     if data.startswith("rm_ban_"):
         target = int(data.split("_")[-1])
         await db.del_ban_user(target)
         await query.answer(f"Unbanned {target}")
-        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+        t, k = await _bans_panel(client)
+        return await safe_edit(query, t, k)
 
     # Premium
     if data == "p_prem_list":
@@ -337,7 +370,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         )
 
     if data == "p_prem_add":
-        _set_pending(query.message.chat.id, uid, "prem_add")
+        _set_pending(query.message.chat.id, uid, "prem_add", msg_id=query.message.id)
         return await safe_edit(query,
             "<b>💎 Aᴅᴅ Pʀᴇᴍɪᴜᴍ</b>\n\n"
             f"Send: <code>user_id value unit</code>\n"
@@ -365,6 +398,8 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         from database.db_premium import remove_premium
         await remove_premium(target)
         await query.answer(f"Removed {target}")
-        t, k = await _premium_panel(client); return await safe_edit(query, t, k)
+        t, k = await _premium_panel(client)
+        return await safe_edit(query, t, k)
 
     return await query.answer()
+
