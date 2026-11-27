@@ -10,7 +10,7 @@ from helper_func import get_exp_time, admin
 from plugins.panel import (
     build_main_panel,
     _admins_panel_text, _fsub_panel, _caption_panel, _button_panel,
-    _shortener_panel, _verification_panel, _autodel_panel, _fsexp_panel,
+    _shortener_panel, _verification_panel, _autodel_panel,
     _bans_panel, _premium_panel, _stats_panel,
     _send_ban_list, BAN_SPLIT_LIMIT,
     _set_pending, PENDING, PENDING_TTL, safe_edit, back_kb, mark,
@@ -123,8 +123,6 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         t, k = await _verification_panel(); return await safe_edit(query, t, k)
     if data == "p_autodel":
         t, k = await _autodel_panel(); return await safe_edit(query, t, k)
-    if data == "p_fsexp":
-        t, k = await _fsexp_panel(); return await safe_edit(query, t, k)
     if data == "p_bans":
         t, k = await _bans_panel(client); return await safe_edit(query, t, k)
     if data == "p_premium":
@@ -139,20 +137,25 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         field = "_".join(parts[1:-1])
         state = (action == "on")
 
-        if field == "hidecap":          await db.toggle_hide_caption(state)
-        elif field == "button":         await db.toggle_button(state)
-        elif field == "shortner":       await db.toggle_shortner(state)
-        elif field == "verification":   await db.toggle_verification(state)
-        elif field == "auto_delete":    await db.toggle_auto_delete(state)
+        if   field == "protect":       await db.toggle_protect_content(state)
+        elif field == "hidecap":       await db.toggle_hide_caption(state)
+        elif field == "button":        await db.toggle_button(state)
+        elif field == "shortner":      await db.toggle_shortner(state)
+        elif field == "verification":  await db.toggle_verification(state)
+        elif field == "auto_delete":   await db.toggle_auto_delete(state)
+        elif field == "fs_timer":      await db.toggle_fs_timer(state)
+
         await query.answer(f"✅ {field.replace('_',' ').title()}: {action.upper()}")
 
-        if field == "hidecap":          t, k = await _caption_panel()
-        elif field == "button":         t, k = await _button_panel()
-        elif field == "shortner":       t, k = await _shortener_panel()
-        elif field == "verification":   t, k = await _verification_panel()
-        elif field == "auto_delete":    t, k = await _autodel_panel()
-        else:
-            t, k = await build_main_panel()
+        # refresh the parent panel
+        if   field == "protect":       t, k = await build_main_panel()
+        elif field == "hidecap":       t, k = await _caption_panel()
+        elif field == "button":        t, k = await _button_panel()
+        elif field == "shortner":      t, k = await _shortener_panel()
+        elif field == "verification":  t, k = await _verification_panel()
+        elif field == "auto_delete":   t, k = await _autodel_panel()
+        elif field == "fs_timer":      t, k = await _fsub_panel(client)
+        else:                          t, k = await build_main_panel()
         return await safe_edit(query, t, k)
 
     # Admin add / remove
@@ -263,10 +266,14 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             "<b>✏️ Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\nSend the tutorial URL."),
         "p_vry_exp":     ("vry_exp",     "p_verification",
             "<b>⏱ Sᴇᴛ Vᴇʀɪғʏ Exᴘɪʀʏ</b>\n\nSend seconds (e.g. <code>3600</code>)."),
+        "p_fs_set":      ("fs_set",      "p_fsub",
+            "<b>⏱ Sᴇᴛ F-S Lɪɴᴋ Exᴘɪʀʏ</b>\n\n"
+            "Send seconds (<code>60</code> to <code>79200</code>).\n"
+            "<i>0 = never expire.</i>"),
         "p_dlt_set":     ("dlt_set",     "p_autodel",
-            "<b>⏱ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟ Tɪᴍᴇ</b>\n\nSend seconds.\n<i>0 = disable.</i>"),
-        "p_fs_set":      ("fs_set",      "p_fsexp",
-            "<b>⏱ Sᴇᴛ F-S Lɪɴᴋ Exᴘɪʀʏ</b>\n\nSend seconds.\n<i>0 = never expire.</i>"),
+            "<b>⏱ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟ Tɪᴍᴇ</b>\n\n"
+            "Send seconds (<code>60</code> to <code>79200</code>).\n"
+            "<i>0 = disable.</i>"),
     }
     if data in _pending_map:
         action, back, prompt = _pending_map[data]
