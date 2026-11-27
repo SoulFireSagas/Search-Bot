@@ -1,18 +1,18 @@
 # plugins/cbb.py
 import asyncio
-import time
 from pyrogram import Client
 from pyrogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
 )
 from bot import Bot, db
 from config import *
-from database.database import *
 from helper_func import get_exp_time, admin
 from plugins.panel import (
     build_main_panel,
     _admins_panel_text, _fsub_panel, _caption_panel, _button_panel,
-    _short_panel, _timer_panel, _stats_panel, _ban_panel,
+    _shortener_panel, _verification_panel, _autodel_panel, _fsexp_panel,
+    _bans_panel, _premium_panel, _stats_panel,
+    _send_ban_list, BAN_SPLIT_LIMIT,
     _set_pending, PENDING, PENDING_TTL, safe_edit, back_kb, mark,
 )
 
@@ -26,19 +26,16 @@ async def cb_handler(client: Bot, query: CallbackQuery):
     data = query.data
     uid = query.from_user.id
 
-    # ── PUBLIC navigation (no auth) ─────────────────────────────────────
+    # ─── PUBLIC NAV ────────────────────────────────────────────
     if data == "close":
         await query.message.delete()
-        try:
-            await query.message.reply_to_message.delete()
-        except Exception:
-            pass
+        try: await query.message.reply_to_message.delete()
+        except: pass
         return
 
     if data == "start":
         return await safe_edit(query, START_MSG.format(
-            first=query.from_user.first_name,
-            last=query.from_user.last_name,
+            first=query.from_user.first_name, last=query.from_user.last_name,
             username=None if not query.from_user.username else '@' + query.from_user.username,
             mention=query.from_user.mention, id=query.from_user.id,
         ), InlineKeyboardMarkup([
@@ -49,8 +46,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
 
     if data == "about":
         return await safe_edit(query, ABOUT_TXT.format(
-            first=query.from_user.first_name,
-            last=query.from_user.last_name,
+            first=query.from_user.first_name, last=query.from_user.last_name,
             username=None if not query.from_user.username else '@' + query.from_user.username,
             mention=query.from_user.mention, id=query.from_user.id,
         ), InlineKeyboardMarkup([
@@ -60,8 +56,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
 
     if data == "help":
         return await safe_edit(query, HELP_TXT.format(
-            first=query.from_user.first_name,
-            last=query.from_user.last_name,
+            first=query.from_user.first_name, last=query.from_user.last_name,
             username=None if not query.from_user.username else '@' + query.from_user.username,
             mention=query.from_user.mention, id=query.from_user.id,
         ), InlineKeyboardMarkup([
@@ -75,7 +70,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
     if data == "for_more":
         return await safe_edit(query, FM_TXT, InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-             InlineKeyboardButton('Stats •', callback_data='bot_stats')],
+             InlineKeyboardButton('Stats •', callback_data='p_stats')],
         ]))
 
     if data == "comm":
@@ -95,8 +90,7 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return await client.send_photo(
             chat_id=query.message.chat.id, photo=SHORTENER_PIC,
             caption=PREMIUM_TXT.format(
-                first=query.from_user.first_name,
-                last=query.from_user.last_name,
+                first=query.from_user.first_name, last=query.from_user.last_name,
                 username=None if not query.from_user.username else '@' + query.from_user.username,
                 mention=query.from_user.mention, id=query.from_user.id,
             ),
@@ -107,156 +101,106 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             ]),
         )
 
-    # ── EVERYTHING BELOW REQUIRES ADMIN ────────────────────────────────
+    # ─── ADMIN ONLY ────────────────────────────────────────────
     if not await _is_admin(uid):
         return await query.answer("⛔ Admin only.", show_alert=True)
 
-    # Main panel
     if data == "settings":
-        text, kb = await build_main_panel()
-        return await safe_edit(query, text, kb)
+        t, k = await build_main_panel(); return await safe_edit(query, t, k)
 
-    # ── SECTION PANELS ──────────────────────────────────────────────────
+    # Section panels
     if data == "p_admin":
-        text, kb = await _admins_panel_text()
-        return await safe_edit(query, text, kb)
-
+        t, k = await _admins_panel_text(); return await safe_edit(query, t, k)
     if data == "p_fsub":
-        text, kb = await _fsub_panel(client)
-        return await safe_edit(query, text, kb)
-
+        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
     if data == "p_caption":
-        text, kb = await _caption_panel()
-        return await safe_edit(query, text, kb)
-
+        t, k = await _caption_panel(); return await safe_edit(query, t, k)
     if data == "p_button":
-        text, kb = await _button_panel()
-        return await safe_edit(query, text, kb)
-
-    if data == "p_short":
-        text, kb = await _short_panel()
-        return await safe_edit(query, text, kb)
-
-    if data == "p_timer":
-        text, kb = await _timer_panel()
-        return await safe_edit(query, text, kb)
-
-    if data == "p_stats":
-        text, kb = await _stats_panel(client)
-        return await safe_edit(query, text, kb)
-
+        t, k = await _button_panel(); return await safe_edit(query, t, k)
+    if data == "p_shortener":
+        t, k = await _shortener_panel(); return await safe_edit(query, t, k)
+    if data == "p_verification":
+        t, k = await _verification_panel(); return await safe_edit(query, t, k)
+    if data == "p_autodel":
+        t, k = await _autodel_panel(); return await safe_edit(query, t, k)
+    if data == "p_fsexp":
+        t, k = await _fsexp_panel(); return await safe_edit(query, t, k)
     if data == "p_bans":
-        text, kb = await _ban_panel(client)
-        return await safe_edit(query, text, kb)
+        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+    if data == "p_premium":
+        t, k = await _premium_panel(client); return await safe_edit(query, t, k)
+    if data == "p_stats":
+        t, k = await _stats_panel(client); return await safe_edit(query, t, k)
 
-    # ── TOGGLES (all return to main panel) ─────────────────────────────
+    # Toggles
     if data.startswith("toggle_"):
-        # parse: toggle_<field>_<on|off>
         parts = data.split("_")
-        action = parts[-1]           # on / off
+        action = parts[-1]
         field = "_".join(parts[1:-1])
         state = (action == "on")
 
-        if field == "protect":
-            await db.toggle_protect_content(state)
-        elif field == "hidecap":
-            await db.toggle_hide_caption(state)
-        elif field == "channel_button":
-            await db.toggle_button(state)
-        elif field == "shortner":
-            await db.toggle_shortner(state)
-        elif field == "verification":
-            await db.toggle_verification(state)
-        elif field == "auto_delete":
-            if state:
-                cur = await db.get_del_timer()
-                if cur <= 0:
-                    await db.set_del_timer(300)
-                else:
-                    await db.toggle_auto_delete(True)
-            else:
-                await db.toggle_auto_delete(False)
+        if field == "hidecap":          await db.toggle_hide_caption(state)
+        elif field == "button":         await db.toggle_button(state)
+        elif field == "shortner":       await db.toggle_shortner(state)
+        elif field == "verification":   await db.toggle_verification(state)
+        elif field == "auto_delete":    await db.toggle_auto_delete(state)
         await query.answer(f"✅ {field.replace('_',' ').title()}: {action.upper()}")
 
-        # Refresh the appropriate panel
-        if field in ("protect", "hidecap", "channel_button",
-                     "shortner", "verification", "auto_delete"):
-            text, kb = await build_main_panel()
-            return await safe_edit(query, text, kb)
-        return
+        if field == "hidecap":          t, k = await _caption_panel()
+        elif field == "button":         t, k = await _button_panel()
+        elif field == "shortner":       t, k = await _shortener_panel()
+        elif field == "verification":   t, k = await _verification_panel()
+        elif field == "auto_delete":    t, k = await _autodel_panel()
+        else:
+            t, k = await build_main_panel()
+        return await safe_edit(query, t, k)
 
-    # ── PENDING-INPUT ACTIONS ──────────────────────────────────────────
-    # Each "add/remove/set" button registers a pending action then asks
-    # the user to send the value. Reply handler consumes it (see below).
-
+    # Admin add / remove
     if data == "p_admin_add":
         _set_pending(query.message.chat.id, uid, "admin_add")
-        return await safe_edit(
-            query,
+        return await safe_edit(query,
             "<b>👤 Aᴅᴅ Aᴅᴍɪɴ</b>\n\n"
-            f"Send the <b>user ID</b> to add.\n\n"
-            f"⏱ You have <b>{PENDING_TTL}s</b>.",
-            back_kb("p_admin"),
-        )
+            f"Send the user ID to add.\n⏱ You have <b>{PENDING_TTL}s</b>.",
+            back_kb("p_admin"))
 
     if data == "p_admin_rm":
-        # If there's at least one admin, show the list as remove buttons
         admins = await db.get_all_admins()
         if not admins:
-            return await safe_edit(
-                query,
-                "<b>👤 Rᴇᴍᴏᴠᴇ Aᴅᴍɪɴ</b>\n\n<i>No admins to remove.</i>",
-                back_kb("p_admin"),
-            )
-        rows = []
-        for a in admins:
-            rows.append([InlineKeyboardButton(f"➖ {a}", callback_data=f"rm_admin_{a}")])
+            return await safe_edit(query, "<b>👤 Rᴇᴍᴏᴠᴇ</b>\n\n<i>No admins.</i>",
+                                   back_kb("p_admin"))
+        rows = [[InlineKeyboardButton(f"➖ {a}", callback_data=f"rm_admin_{a}")] for a in admins]
         rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_admin")])
-        return await safe_edit(
-            query,
-            "<b>👤 Rᴇᴍᴏᴠᴇ Aᴅᴍɪɴ</b>\n\nTap a user ID to remove:",
-            InlineKeyboardMarkup(rows),
-        )
+        return await safe_edit(query, "<b>👤 Rᴇᴍᴏᴠᴇ Aᴅᴍɪɴ</b>\n\nTap:", InlineKeyboardMarkup(rows))
 
     if data.startswith("rm_admin_"):
         target = int(data.split("_")[-1])
         await db.del_admin(target)
         await query.answer(f"Removed {target}")
-        text, kb = await _admins_panel_text()
-        return await safe_edit(query, text, kb)
+        t, k = await _admins_panel_text(); return await safe_edit(query, t, k)
 
+    # Fsub
     if data == "p_fsub_add":
         _set_pending(query.message.chat.id, uid, "fsub_add")
-        return await safe_edit(
-            query,
-            "<b>📢 Aᴅᴅ Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟ</b>\n\n"
-            f"Send the <b>channel ID</b> (e.g. <code>-1001234567890</code>).\n"
-            f"Bot must be admin there.\n\n⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_fsub"),
-        )
+        return await safe_edit(query,
+            "<b>📢 Aᴅᴅ Cʜᴀɴɴᴇʟ</b>\n\n"
+            f"Send the channel ID (e.g. <code>-1001234567890</code>).\n"
+            f"Bot must be admin there.\n⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_fsub"))
 
     if data == "p_fsub_rm":
         channels = await db.show_channels()
         if not channels:
-            return await safe_edit(
-                query,
-                "<b>📢 Rᴇᴍᴏᴠᴇ Cʜᴀɴɴᴇʟ</b>\n\n<i>No channels to remove.</i>",
-                back_kb("p_fsub"),
-            )
+            return await safe_edit(query, "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\n<i>No channels.</i>",
+                                   back_kb("p_fsub"))
         rows = [[InlineKeyboardButton(f"➖ {c}", callback_data=f"rm_fsub_{c}")] for c in channels]
         rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
-        return await safe_edit(
-            query,
-            "<b>📢 Rᴇᴍᴏᴠᴇ Fᴏʀᴄᴇ-Sᴜʙ Cʜᴀɴɴᴇʟ</b>\n\nTap a channel ID to remove:",
-            InlineKeyboardMarkup(rows),
-        )
+        return await safe_edit(query, "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\nTap:", InlineKeyboardMarkup(rows))
 
     if data.startswith("rm_fsub_"):
         cid = int(data.split("_")[-1])
         await db.rem_channel(cid)
         await query.answer(f"Removed {cid}")
-        text, kb = await _fsub_panel(client)
-        return await safe_edit(query, text, kb)
+        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
 
     if data == "p_fsub_mode":
         channels = await db.show_channels()
@@ -266,17 +210,16 @@ async def cb_handler(client: Bot, query: CallbackQuery):
                 chat = await client.get_chat(cid)
                 mode = await db.get_channel_mode(cid)
                 rows.append([InlineKeyboardButton(
-                    f"{'🟢' if mode == 'on' else '🔴'} {chat.title}",
-                    callback_data=f"rfs_ch_{cid}",
-                )])
+                    f"{'🟢 ON' if mode == 'on' else '🔴 OFF'} · {chat.title}",
+                    callback_data=f"rfs_ch_{cid}")])
             except Exception:
                 rows.append([InlineKeyboardButton(f"⚠️ {cid}", callback_data=f"rfs_ch_{cid}")])
         rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
-        return await safe_edit(
-            query,
-            "<b>📢 Tᴏɢɢʟᴇ Fᴏʀᴄᴇ-Sᴜʙ Mᴏᴅᴇ</b>\n\nTap a channel:",
-            InlineKeyboardMarkup(rows),
-        )
+        return await safe_edit(query,
+            "<b>📢 Tᴏɢɢʟᴇ Mᴏᴅᴇ</b>\n\n"
+            "🟢 = Request mode ON (join-request counts)\n"
+            "🔴 = Request mode OFF (must join)",
+            InlineKeyboardMarkup(rows))
 
     if data.startswith("rfs_ch_"):
         cid = int(data.split("_")[2])
@@ -284,18 +227,15 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             chat = await client.get_chat(cid)
             mode = await db.get_channel_mode(cid)
             new_mode = "off" if mode == "on" else "on"
-            status = "🟢 ᴏɴ" if mode == "on" else "🔴 ᴏғғ"
-            return await safe_edit(
-                query,
+            return await safe_edit(query,
                 f"<b>Channel:</b> {chat.title}\n"
-                f"<b>Current Mode:</b> {status}",
+                f"<b>Current:</b> {'🟢 ON' if mode == 'on' else '🔴 OFF'}",
                 InlineKeyboardMarkup([
                     [InlineKeyboardButton(
-                        f"ʀᴇǫ ᴍᴏᴅᴇ {'OFF' if mode == 'on' else 'ON'}",
+                        f"Sᴡɪᴛᴄʜ ᴛᴏ {'OFF' if mode == 'on' else 'ON'}",
                         callback_data=f"rfs_toggle_{cid}_{new_mode}")],
                     [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub_mode")],
-                ]),
-            )
+                ]))
         except Exception:
             return await query.answer("Failed to fetch channel", show_alert=True)
 
@@ -304,79 +244,120 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         cid = int(cid)
         mode = "on" if action == "on" else "off"
         await db.set_channel_mode(cid, mode)
-        await query.answer(f"Force-Sub: {mode.upper()}")
-        text, kb = await _fsub_panel(client)
-        return await safe_edit(query, text, kb)
+        await query.answer(f"Mode: {mode.upper()}")
+        t, k = await _fsub_panel(client); return await safe_edit(query, t, k)
 
-    # ── PENDING SETTERS ────────────────────────────────────────────────
-    if data == "p_caption_set":
-        _set_pending(query.message.chat.id, uid, "caption_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Cᴀᴘᴛɪᴏɴ</b>\n\n"
-            f"Send the new caption text (HTML allowed).\n\n"
-            f"⏱ You have <b>{PENDING_TTL}s</b>.",
-            back_kb("p_caption"),
+    # Pending setters
+    _pending_map = {
+        "p_caption_set": ("caption_set", "p_caption",
+            "<b>✏️ Sᴇᴛ Cᴀᴘᴛɪᴏɴ</b>\n\nSend the new caption (HTML allowed)."),
+        "p_button_set":  ("button_set",  "p_button",
+            "<b>✏️ Sᴇᴛ Bᴜᴛᴛᴏɴ</b>\n\nSend: <code>Text | https://t.me/link</code>"),
+        "p_shtr_api":    ("shtr_api",    "p_shortener",
+            "<b>✏️ Sᴇᴛ Sʜᴏʀᴛᴇɴᴇʀ API+URL</b>\n\nSend: <code>API | https://short.com/api</code>"),
+        "p_shtr_tut":    ("shtr_tut",    "p_shortener",
+            "<b>✏️ Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\nSend the tutorial URL."),
+        "p_vry_api":     ("vry_api",     "p_verification",
+            "<b>✏️ Sᴇᴛ Vᴇʀɪғʏ API+URL</b>\n\nSend: <code>API | https://short.com/api</code>"),
+        "p_vry_tut":     ("vry_tut",     "p_verification",
+            "<b>✏️ Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\nSend the tutorial URL."),
+        "p_vry_exp":     ("vry_exp",     "p_verification",
+            "<b>⏱ Sᴇᴛ Vᴇʀɪғʏ Exᴘɪʀʏ</b>\n\nSend seconds (e.g. <code>3600</code>)."),
+        "p_dlt_set":     ("dlt_set",     "p_autodel",
+            "<b>⏱ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟ Tɪᴍᴇ</b>\n\nSend seconds.\n<i>0 = disable.</i>"),
+        "p_fs_set":      ("fs_set",      "p_fsexp",
+            "<b>⏱ Sᴇᴛ F-S Lɪɴᴋ Exᴘɪʀʏ</b>\n\nSend seconds.\n<i>0 = never expire.</i>"),
+    }
+    if data in _pending_map:
+        action, back, prompt = _pending_map[data]
+        _set_pending(query.message.chat.id, uid, action)
+        return await safe_edit(query, f"{prompt}\n\n⏱ <b>{PENDING_TTL}s</b>.",
+                               back_kb(back))
+
+    # Bans
+    if data == "p_ban_list":
+        return await _send_ban_list(client, query.message.chat.id,
+                                    reply_to=query.message.id)
+
+    if data == "p_ban_add":
+        _set_pending(query.message.chat.id, uid, "ban_add")
+        return await safe_edit(query,
+            "<b>➕ Bᴀɴ</b>\n\n"
+            f"Send user ID(s), space-separated.\n⏱ <b>{PENDING_TTL}s</b>.",
+            back_kb("p_bans"))
+
+    if data == "p_ban_rm":
+        banned = await db.get_ban_users()
+        if not banned:
+            return await safe_edit(query, "<b>➖ Uɴʙᴀɴ</b>\n\n<i>Empty.</i>",
+                                   back_kb("p_bans"))
+        if len(banned) > BAN_SPLIT_LIMIT:
+            _set_pending(query.message.chat.id, uid, "unban_all")
+            return await safe_edit(query,
+                f"<b>➖ Uɴʙᴀɴ</b>\n\nBan list has <b>{len(banned)}</b> (> {BAN_SPLIT_LIMIT}).\n\n"
+                f"Send:\n• <code>all</code> — clear all\n"
+                f"• space-separated IDs — remove specific\n\n"
+                f"⏱ <b>{PENDING_TTL}s</b>.",
+                back_kb("p_bans"))
+        rows = [[InlineKeyboardButton(f"➖ {u}", callback_data=f"rm_ban_{u}")]
+                for u in banned[:BAN_SPLIT_LIMIT]]
+        rows.append([InlineKeyboardButton("🗑 Cʟᴇᴀʀ Aʟʟ", callback_data="rm_ban_all")])
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_bans")])
+        return await safe_edit(query,
+            f"<b>➖ Uɴʙᴀɴ ({len(banned)})</b>\n\nTap one or Clear All:",
+            InlineKeyboardMarkup(rows))
+
+    if data == "rm_ban_all":
+        for u in await db.get_ban_users():
+            await db.del_ban_user(u)
+        await query.answer("Cleared all")
+        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+
+    if data.startswith("rm_ban_"):
+        target = int(data.split("_")[-1])
+        await db.del_ban_user(target)
+        await query.answer(f"Unbanned {target}")
+        t, k = await _bans_panel(client); return await safe_edit(query, t, k)
+
+    # Premium
+    if data == "p_prem_list":
+        from database.db_premium import list_premium_users
+        active = await list_premium_users()
+        body = "\n".join(f"• {x}" for x in active) if active else "<i>— none —</i>"
+        return await query.message.reply(
+            f"<b>💎 Aᴄᴛɪᴠᴇ ({len(active)})</b>\n\n<blockquote expandable>{body}</blockquote>",
+            reply_to_message_id=query.message.id,
         )
 
-    if data == "p_button_set":
-        _set_pending(query.message.chat.id, uid, "button_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ</b>\n\n"
-            "Send in format:\n<code>Text | https://t.me/link</code>\n\n"
+    if data == "p_prem_add":
+        _set_pending(query.message.chat.id, uid, "prem_add")
+        return await safe_edit(query,
+            "<b>💎 Aᴅᴅ Pʀᴇᴍɪᴜᴍ</b>\n\n"
+            f"Send: <code>user_id value unit</code>\n"
+            f"Unit: <code>s</code>/<code>m</code>/<code>h</code>/<code>d</code>/<code>y</code>\n\n"
+            f"<b>Example:</b> <code>123456789 30 d</code>\n\n"
             f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_button"),
-        )
+            back_kb("p_premium"))
 
-    if data == "p_short_set":
-        _set_pending(query.message.chat.id, uid, "short_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Sʜᴏʀᴛᴇɴᴇʀ</b>\n\n"
-            "Send in format:\n<code>API_KEY | https://shorturl.com/api</code>\n\n"
-            f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_short"),
-        )
+    if data == "p_prem_rm":
+        from database.db_premium import collection
+        ids = []
+        async for doc in collection.find({}):
+            ids.append(doc["user_id"])
+        if not ids:
+            return await safe_edit(query, "<b>💎 Rᴇᴍᴏᴠᴇ</b>\n\n<i>Empty.</i>",
+                                   back_kb("p_premium"))
+        rows = [[InlineKeyboardButton(f"➖ {u}", callback_data=f"rm_prem_{u}")] for u in ids[:50]]
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_premium")])
+        return await safe_edit(query,
+            f"<b>💎 Rᴇᴍᴏᴠᴇ ({len(ids)})</b>\n\nTap:",
+            InlineKeyboardMarkup(rows))
 
-    if data == "p_tut_set":
-        _set_pending(query.message.chat.id, uid, "tut_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Tᴜᴛᴏʀɪᴀʟ</b>\n\n"
-            "Send the tutorial URL.\n\n"
-            f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_short"),
-        )
-
-    if data == "p_vry_set":
-        _set_pending(query.message.chat.id, uid, "vry_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Vᴇʀɪғʏ Exᴘɪʀʏ</b>\n\n"
-            "Send the duration in <b>seconds</b> (e.g. <code>3600</code> = 1h).\n\n"
-            f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_short"),
-        )
-
-    if data == "p_dlt_set":
-        _set_pending(query.message.chat.id, uid, "dlt_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ Tɪᴍᴇ</b>\n\n"
-            "Send the duration in <b>seconds</b> (e.g. <code>300</code> = 5 min).\n\n"
-            f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_timer"),
-        )
-
-    if data == "p_fs_set":
-        _set_pending(query.message.chat.id, uid, "fs_set")
-        return await safe_edit(
-            query,
-            "<b>✏️ Sᴇᴛ Fᴏʀᴄᴇ-Sᴜʙ Lɪɴᴋ Exᴘɪʀʏ</b>\n\n"
-            "Send the duration in <b>seconds</b>.\n\n"
-            f"⏱ <b>{PENDING_TTL}s</b>.",
-            back_kb("p_timer"),
-        )
+    if data.startswith("rm_prem_"):
+        target = int(data.split("_")[-1])
+        from database.db_premium import remove_premium
+        await remove_premium(target)
+        await query.answer(f"Removed {target}")
+        t, k = await _premium_panel(client); return await safe_edit(query, t, k)
 
     return await query.answer()
