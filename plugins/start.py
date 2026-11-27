@@ -16,6 +16,7 @@ from config import *
 from helper_func import (
     encode, decode, get_messages, is_subscribed, get_shortlink,
     get_exp_time, is_sub, admin,
+    is_request_flood, log_request_attempt,
 )
 from database.db_premium import is_premium_user, check_user_plan, add_premium, remove_premium, collection
 
@@ -50,7 +51,7 @@ async def start_command(client: Client, message: Message):
         vry_tut = cfg["tutorial"]
         vry_exp = await db.get_verify_expire()
 
-        if user_id in await db.get_all_admins():
+        if user_id == OWNER_ID or user_id in await db.get_all_admins():
             verify = {"is_verified": True, "verify_token": None,
                       "verified_time": time.time(), "link": ""}
         else:
@@ -190,6 +191,8 @@ async def start_command(client: Client, message: Message):
             for m in sent_msgs:
                 try: await m.delete()
                 except: pass
+            try: await note.delete()
+            except: pass
     else:
         # welcome screen
         await message.delete()
@@ -372,16 +375,17 @@ async def help_cmd(client: Client, message: Message):
         message_effect_id=5104841245755180586,
     )
 
-@Client.on_message(filters.command("request") & filters.private)
+
+# ═══════════════════════════════════════════════════════════════════════
+#  /request  (premium only, max 3 per hour — see helper_func.py)
+# ═══════════════════════════════════════════════════════════════════════
+@Bot.on_message(filters.command("request") & filters.private)
 async def request_command(client: Client, message: Message):
     user = message.from_user
     ADMIN_CHANNEL = -1002393231735  # Replace with your admin channel ID
-    user_id = message.from_user.id
-    id = message.from_user.id
-    is_premium = await is_premium_user(id)
-    
+
     # Premium check
-    if not is_premium:
+    if not await is_premium_user(user.id):
         return await message.reply(
             "⛔ Premium feature!\n\n"
             "Upgrade to Premium to submit requests:",
@@ -390,52 +394,47 @@ async def request_command(client: Client, message: Message):
             ])
         )
 
+    # Flood check
     if await is_request_flood(user.id):
         return await message.reply(
             "⚠️ Too many requests! Please wait 1 hour.",
             quote=True
         )
-    
+
     # Validate request content
     if len(message.text.split()) < 2:
         return await message.reply(
             "📝 Please include your request.\n"
-            "Example: `/request The Batman 2022 4K`",
+            "Example: <code>/request The Batman 2022 4K</code>",
             quote=True
         )
-    
+
     request_text = message.text.split(maxsplit=1)[1]
-    
-    
+
     try:
-        # Log the attempt - ADD THIS LINE
-        await log_request_attempt(user.id)
-        
-        # Rest of your existing code...
-        request_text = message.text.split(maxsplit=1)[1]
         # Send to admin channel
         await client.send_message(
             ADMIN_CHANNEL,
-            f"🎯 **New Premium Request**\n\n"
+            f"🎯 <b>New Premium Request</b>\n\n"
             f"👤 User: {user.mention}\n"
-            f"🆔 ID: `{user.id}`\n"
-            f"📝 Request: `{request_text}`\n\n"
+            f"🆔 ID: <code>{user.id}</code>\n"
+            f"📝 Request: <code>{request_text}</code>\n\n"
             f"⏰ {datetime.now().strftime('%Y-%m-%d %H:%M')}",
             reply_markup=InlineKeyboardMarkup([
-                [
-                    InlineKeyboardButton("📋 View Requests", url="t.me/your_request_bot"),
-                    InlineKeyboardButton("👤 Profile", url=f"tg://user?id={user.id}")
-                ]
+                [InlineKeyboardButton("👤 Profile", url=f"tg://user?id={user.id}")]
             ])
         )
-        
+
+        # Count it only after it was sent successfully
+        await log_request_attempt(user.id)
+
         # Confirm to user
         await message.reply(
             "✅ Your request has been sent to our team!\n"
             "We'll notify you when it's available.",
             quote=True
         )
-    
+
     except Exception as e:
         print(f"🚨 Request Error: {e}")
         await message.reply(
