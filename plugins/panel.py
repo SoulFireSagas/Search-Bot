@@ -394,7 +394,7 @@ async def _stats_panel(client: Client):
 <b>👤 Aᴅᴍɪɴs:</b> <code>{len(admins)}</code>
 <b>🚫 Bᴀɴɴᴇᴅ:</b> <code>{len(banned)}</code>
 <b>📢 Fᴏʀᴄᴇ-Sᴜʙ:</b> <code>{len(channels)}</code> (enabled {fsub_stats['enabled']})
-<b>✅ Vᴇʀɪғɪᴇᴅ Tᴏᴅᴀʏ:</b> <code>{total_verify}</code></b></blockquote>"""
+<b>✅ Vᴇʀɪғɪᴇᴅ Tᴏᴅᴀʏ:</b> <code>{total_verify}</code></blockquote>"""
     kb = [[InlineKeyboardButton("🔄 Rᴇғʀᴇsʜ", callback_data="p_stats"),
            InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]]
     return text, InlineKeyboardMarkup(kb)
