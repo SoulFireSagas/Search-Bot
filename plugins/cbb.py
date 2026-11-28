@@ -41,38 +41,21 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             username=None if not query.from_user.username else '@' + query.from_user.username,
             mention=query.from_user.mention, id=query.from_user.id,
         ), InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ꜰᴏʀ ᴍᴏʀᴇ •", callback_data='for_more')],
             [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
-             InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help')],
+             InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help'),
+             InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data='close')],
         ]))
 
     if data == "about":
-        return await safe_edit(query, ABOUT_TXT.format(
-            first=query.from_user.first_name, last=query.from_user.last_name,
-            username=None if not query.from_user.username else '@' + query.from_user.username,
-            mention=query.from_user.mention, id=query.from_user.id,
-        ), InlineKeyboardMarkup([
+        return await safe_edit(query, ABOUT_TXT, InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
              InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
         ]))
 
     if data == "help":
-        return await safe_edit(query, HELP_TXT.format(
-            first=query.from_user.first_name, last=query.from_user.last_name,
-            username=None if not query.from_user.username else '@' + query.from_user.username,
-            mention=query.from_user.mention, id=query.from_user.id,
-        ), InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ᴏᴡɴᴇʀ", url="https://t.me/SSadminRobot"),
-             InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ •", url="https://t.me/SSbotz_Support")],
-            [InlineKeyboardButton('• ᴅᴇᴠᴇʟᴏᴘᴇʀ •', url='https://t.me/SS_botz')],
+        return await safe_edit(query, HELP_TXT, InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
-        ]))
-
-    if data == "for_more":
-        return await safe_edit(query, FM_TXT, InlineKeyboardMarkup([
-            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-             InlineKeyboardButton('Stats •', callback_data='p_stats')],
+             InlineKeyboardButton('ᴄʟᴏꜱᴇ •', callback_data='close')],
         ]))
 
     if data == "comm":
@@ -86,22 +69,6 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             [InlineKeyboardButton('• ᴄʟᴏsᴇ', callback_data='close'),
              InlineKeyboardButton('ɴᴇxᴛ •', callback_data='comm')],
         ]))
-
-    if data == "premium":
-        await query.message.delete()
-        return await client.send_photo(
-            chat_id=query.message.chat.id, photo=SHORTENER_PIC,
-            caption=PREMIUM_TXT.format(
-                first=query.from_user.first_name, last=query.from_user.last_name,
-                username=None if not query.from_user.username else '@' + query.from_user.username,
-                mention=query.from_user.mention, id=query.from_user.id,
-            ),
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("• ʙᴜʏ ɴᴏᴡ •", url=PREMIUM_URL)],
-                [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-                 InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
-            ]),
-        )
 
     # ─── ADMIN ONLY ────────────────────────────────────────────
     if not await _is_admin(uid):
@@ -167,7 +134,6 @@ async def cb_handler(client: Bot, query: CallbackQuery):
 
         await query.answer(f"✅ {field.replace('_', ' ').title()}: {action.upper()}")
 
-        # refresh the parent panel
         if field == "protect":
             t, k = await build_main_panel()
         elif field == "hidecap":
@@ -305,6 +271,9 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             "<b>⏱ Sᴇᴛ Aᴜᴛᴏ-Dᴇʟ Tɪᴍᴇ</b>\n\n"
             "Send seconds (<code>60</code> to <code>79200</code>).\n"
             "<i>0 = disable.</i>"),
+        "p_prem_url":    ("prem_url",    "p_premium",
+            "<b>✏️ Sᴇᴛ Pʀᴇᴍɪᴜᴍ URL</b>\n\n"
+            "Send the buy-now URL (http(s):// or tg://)."),
     }
     if data in _pending_map:
         action, back, prompt = _pending_map[data]
@@ -402,4 +371,3 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return await safe_edit(query, t, k)
 
     return await query.answer()
-
