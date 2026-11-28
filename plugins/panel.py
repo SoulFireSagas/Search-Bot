@@ -25,7 +25,7 @@ def _set_pending(chat_id, user_id, action, extra=None, msg_id=None):
     PENDING[(chat_id, user_id)] = {
         "action": action,
         "extra": extra or {},
-        "msg_id": msg_id,                       # panel message to edit in place
+        "msg_id": msg_id,
         "deadline": time.time() + PENDING_TTL,
     }
 
@@ -67,7 +67,6 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
 
 
 async def _render_panel_by_key(client, key):
-    """Return (text, markup) for a given panel key — used to re-render after pending input."""
     if key == "settings":
         return await build_main_panel()
     if key == "p_admin":
@@ -94,7 +93,7 @@ async def _render_panel_by_key(client, key):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN PANEL — 3 columns
+#  MAIN PANEL
 # ═══════════════════════════════════════════════════════════════════════
 async def build_main_panel():
     protect_on = await db.get_protect_content()
@@ -147,7 +146,7 @@ async def _admins_panel_text():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  FORCE-SUB  (with embedded expiry)
+#  FORCE-SUB
 # ═══════════════════════════════════════════════════════════════════════
 async def _fsub_panel(client: Client):
     channels = await db.show_channels()
@@ -397,19 +396,22 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PREMIUM
+#  PREMIUM  (with buy-url managed here)
 # ═══════════════════════════════════════════════════════════════════════
 async def _premium_panel(client: Client):
     from database.db_premium import list_premium_users
     active = await list_premium_users()
+    url = await db.get_premium_url()
     text = (
         f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(active)})</b>\n\n"
-        f"<blockquote>Premium users skip verification and shortener.</blockquote>"
+        f"<blockquote>Premium users skip verification and shortener.</blockquote>\n\n"
+        f"<b>🔗 Bᴜʏ URL:</b>\n<code>{url}</code>"
     )
     kb = [
         [InlineKeyboardButton("📄 Vɪᴇᴡ Lɪsᴛ", callback_data="p_prem_list")],
         [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_prem_add"),
          InlineKeyboardButton("➖ Rᴇᴍᴏᴠᴇ", callback_data="p_prem_rm")],
+        [InlineKeyboardButton("✏️ Sᴇᴛ Bᴜʏ URL", callback_data="p_prem_url")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
@@ -610,14 +612,20 @@ async def _process_pending(client, message, entry):
         exp = await add_premium(uid, val, unit)
         return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
 
+    if action == "prem_url":
+        if not text.startswith(("http://", "https://", "tg://")):
+            return False, "❌ Must start http(s):// or tg://", "p_premium"
+        await db.set_premium_url(text)
+        return True, "✅ Premium buy URL updated.", "p_premium"
+
     return False, "⚠️ Unknown action.", "settings"
 
 
 @Bot.on_message(filters.private & filters.text & ~filters.command([
-    "start", "help", "settings", "plan", "myplan", "request",
+    "start", "help", "settings", "plan", "myplan", "request", "profile", "cc",
     "ban", "unban", "banlist", "broadcast", "pbroadcast", "dbroadcast",
-    "batch", "genlink", "custom_batch", "gl", "gl1",
-    "addpremium", "remove_premium", "premium_users",
+    "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
+    "addpremium", "remove_premium", "premium_users", "count",
 ]))
 async def pending_input_handler(client: Client, message: Message):
     key = (message.chat.id, message.from_user.id)
@@ -637,7 +645,6 @@ async def pending_input_handler(client: Client, message: Message):
 
     ok, text, back = await _process_pending(client, message, entry)
 
-    # consume pending + delete the user's raw input
     PENDING.pop(key, None)
     try:
         await message.delete()
@@ -647,16 +654,13 @@ async def pending_input_handler(client: Client, message: Message):
     msg_id = entry.get("msg_id")
     if msg_id:
         try:
-            # 1) show result on the SAME panel message
             await client.edit_message_text(
                 chat_id=message.chat.id,
                 message_id=msg_id,
                 text=text,
                 reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
             )
-            # 2) brief pause so the user sees the ✅/❌
             await asyncio.sleep(1.2)
-            # 3) re-render the parent panel on the SAME message
             text2, kb2 = await _render_panel_by_key(client, back)
             await client.edit_message_text(
                 chat_id=message.chat.id,
@@ -670,7 +674,6 @@ async def pending_input_handler(client: Client, message: Message):
         except Exception as e:
             print(f"[pending edit] {e}")
     else:
-        # fallback for legacy pending entries without msg_id
         await message.reply(
             text, quote=True,
             reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
