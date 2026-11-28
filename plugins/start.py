@@ -18,7 +18,7 @@ from helper_func import (
     get_exp_time, is_sub, admin,
     is_request_flood, log_request_attempt,
 )
-from database.db_premium import is_premium_user, check_user_plan, add_premium, remove_premium, collection
+from database.db_premium import is_premium_user, check_user_plan, collection
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -58,7 +58,6 @@ async def start_command(client: Client, message: Message):
             verify = await db.get_verify_status(user_id)
 
             if vry_url and vry_api:
-                # expired?
                 if verify["is_verified"] and vry_exp < (time.time() - verify["verified_time"]):
                     await db.update_verify_status(user_id, is_verified=False)
 
@@ -85,6 +84,7 @@ async def start_command(client: Client, message: Message):
                         vry_url, vry_api,
                         f"https://telegram.dog/{client.username}?start=verify_{token}",
                     )
+                    prem_url = await db.get_premium_url()
                     return await message.reply_photo(
                         photo=SHORTENER_PIC,
                         caption=(
@@ -95,8 +95,9 @@ async def start_command(client: Client, message: Message):
                             f"for {get_exp_time(vry_exp)}."
                         ),
                         reply_markup=InlineKeyboardMarkup([
-                            [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ •", url=short)],
-                            [InlineKeyboardButton('• ᴛᴜᴛᴏʀɪᴀʟ •', url=vry_tut)],
+                            [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ •", url=short),
+                             InlineKeyboardButton('• ᴛᴜᴛᴏʀɪᴀʟ •', url=vry_tut)],
+                            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
                         ]),
                         quote=True,
                     )
@@ -104,8 +105,10 @@ async def start_command(client: Client, message: Message):
     file_auto_del = await db.get_del_timer()
 
     if not await db.present_user(user_id):
-        try: await db.add_user(user_id)
-        except: pass
+        try:
+            await db.add_user(user_id)
+        except Exception:
+            pass
 
     text = message.text
 
@@ -181,7 +184,8 @@ async def start_command(client: Client, message: Message):
                     protect_content=protect,
                 )
                 sent_msgs.append(snt)
-            except: pass
+            except Exception:
+                pass
 
         if file_auto_del > 0:
             note = await message.reply(
@@ -189,13 +193,17 @@ async def start_command(client: Client, message: Message):
             )
             await asyncio.sleep(file_auto_del)
             for m in sent_msgs:
-                try: await m.delete()
-                except: pass
-            try: await note.delete()
-            except: pass
+                try:
+                    await m.delete()
+                except Exception:
+                    pass
+            try:
+                await note.delete()
+            except Exception:
+                pass
+            await message.reply("<b><i>Time is over Your files has been deleted. ✅</i></b>")
     else:
         # welcome screen
-        await message.delete()
         await message.reply_photo(
             photo=START_PIC,
             caption=START_MSG.format(
@@ -206,9 +214,9 @@ async def start_command(client: Client, message: Message):
                 id=message.from_user.id,
             ),
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("• ꜰᴏʀ ᴍᴏʀᴇ •", callback_data='for_more')],
                 [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
-                 InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help')],
+                 InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help'),
+                 InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data='close')],
             ]),
             message_effect_id=5104841245755180586,
         )
@@ -225,6 +233,7 @@ async def short_url(client: Client, message: Message, base64_string: str):
     prem_link = f"https://t.me/{client.username}?start=yu3elk{base64_string}7"
     short_link = await get_shortlink(cfg["url"], cfg["api"], prem_link)
     tutorial = cfg["tutorial"]
+    prem_url = await db.get_premium_url()
 
     await message.reply_photo(
         photo=SHORTENER_PIC,
@@ -232,7 +241,7 @@ async def short_url(client: Client, message: Message, base64_string: str):
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ", url=short_link),
              InlineKeyboardButton("ᴛᴜᴛᴏʀɪᴀʟ •", url=tutorial)],
-            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", callback_data="premium")],
+            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
         ]),
     )
 
@@ -241,6 +250,7 @@ async def short_url(client: Client, message: Message, base64_string: str):
 #  NOT-JOINED (force-sub prompt)
 # ═══════════════════════════════════════════════════════════════════════
 chat_data_cache = {}
+
 
 async def not_joined(client: Client, message: Message):
     temp = await message.reply("<b><i>Checking Subscription...</i></b>")
@@ -319,35 +329,38 @@ async def not_joined(client: Client, message: Message):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  /myplan
+#  /profile  (replaces /plan and /myplan)
 # ═══════════════════════════════════════════════════════════════════════
-@Bot.on_message(filters.command('myplan') & filters.private)
-async def check_plan(client: Client, message: Message):
-    status = await check_user_plan(message.from_user.id)
-    await message.delete()
-    await message.reply(status)
+@Bot.on_message(filters.command('profile') & filters.private)
+async def profile_cmd(client: Client, message: Message):
+    user = message.from_user
+    premium = await is_premium_user(user.id)
 
+    if premium:
+        plan_line = "🔸 Plan: Premium"
+        details = await check_user_plan(user.id)
+        details_line = f"🔸 Details: {details}"
+        ads_line = "🔸 Ads: Disabled"
+        req_line = "🔸 Requests: Enabled"
+        footer = ""
+    else:
+        plan_line = "🔸 Plan: Free"
+        details_line = ""
+        ads_line = "🔸 Ads: Enabled"
+        req_line = "🔸 Requests: Disabled"
+        footer = f"\n\n🔓 Unlock Premium to get more benefits Contact: @{OWNER_TAG}"
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /plan
-# ═══════════════════════════════════════════════════════════════════════
-@Bot.on_message(filters.command('plan') & filters.private)
-async def premium_plan(client: Client, message: Message):
-    await message.reply_photo(
-        photo=SHORTENER_PIC,
-        caption=PREMIUM_TXT.format(
-            first=message.from_user.first_name,
-            last=message.from_user.last_name,
-            username=None if not message.from_user.username else '@' + message.from_user.username,
-            mention=message.from_user.mention,
-            id=message.from_user.id,
-        ),
+    body = f"👤 Your Profile:\n\n{plan_line}\n"
+    if details_line:
+        body += f"{details_line}\n"
+    body += f"{ads_line}\n{req_line}{footer}"
+
+    prem_url = await db.get_premium_url()
+    await message.reply(
+        f"<b>{body}</b>",
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ʙᴜʏ ɴᴏᴡ •", url=PREMIUM_URL)],
-            [InlineKeyboardButton('• ʙᴀᴄᴋ •', callback_data='start'),
-             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
+            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
         ]),
-        message_effect_id=5104841245755180586,
     )
 
 
@@ -356,52 +369,82 @@ async def premium_plan(client: Client, message: Message):
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('help') & filters.private)
 async def help_cmd(client: Client, message: Message):
-    await message.delete()
     await message.reply_photo(
         photo=HELP_PIC,
-        caption=HELP_TXT.format(
-            first=message.from_user.first_name,
-            last=message.from_user.last_name,
-            username=None if not message.from_user.username else '@' + message.from_user.username,
-            mention=message.from_user.mention,
-            id=message.from_user.id,
-        ),
+        caption=HELP_TXT,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ •", url="https://t.me/SSbotz_Support")],
-            [InlineKeyboardButton("• ᴏᴡɴᴇʀ •", url="https://t.me/SSadminRobot"),
-             InlineKeyboardButton("• ᴅᴇᴠᴇʟᴏᴘᴇʀ •", url="https://t.me/SS_botz")],
-            [InlineKeyboardButton("• ᴄʟᴏꜱᴇ •", callback_data="close")],
+            [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
+             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
         ]),
         message_effect_id=5104841245755180586,
     )
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  /request  (premium only, max 3 per hour — see helper_func.py)
+#  /cc  — full command list (owner + admins)
+# ═══════════════════════════════════════════════════════════════════════
+@Bot.on_message(filters.command('cc') & filters.private & admin)
+async def cc_cmd(client: Client, message: Message):
+    text = (
+        "<b>📋 Aʟʟ Cᴏᴍᴍᴀɴᴅs</b>\n\n"
+        "<blockquote expandable><b>— Usᴇʀ —</b>\n"
+        "/start — start the bot\n"
+        "/profile — your premium status and plan\n"
+        "/request &lt;name&gt; — request content (premium only)\n"
+        "/help — help list\n\n"
+        "<b>— Aᴅᴍɪɴ —</b>\n"
+        "/settings — open settings panel\n"
+        "/cc — this list\n"
+        "/broadcast — normal broadcast\n"
+        "/dbroadcast &lt;secs&gt; — broadcast with auto-delete\n"
+        "/pbroadcast — broadcast and pin\n"
+        "/batch — create batch link\n"
+        "/genlink — create link for one post\n"
+        "/custom_batch — custom batch\n"
+        "/gl — auto-upload multiple files\n"
+        "/gl1 — auto-upload one file\n"
+        "/spoiler — reply to photo, resend as spoiler\n"
+        "/hidespoiler — alias of /spoiler\n"
+        "/ban — ban user\n"
+        "/unban — unban user\n"
+        "/banlist — list banned users\n"
+        "/addchnl — add force-sub channel\n"
+        "/delchnl — remove force-sub channel\n"
+        "/listchnl — list force-sub channels\n"
+        "/fsub_mode — toggle force-sub mode\n"
+        "/add_admin — add admin\n"
+        "/deladmin — remove admin\n"
+        "/admins — list admins\n"
+        "/addpremium — grant premium\n"
+        "/remove_premium — revoke premium\n"
+        "/premium_users — list premium users\n"
+        "/count — count verifications</blockquote>"
+    )
+    await message.reply(text)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  /request  (premium only, max 3 per hour)
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command("request") & filters.private)
 async def request_command(client: Client, message: Message):
     user = message.from_user
-    ADMIN_CHANNEL = -1002393231735  # Replace with your admin channel ID
 
-    # Premium check
     if not await is_premium_user(user.id):
+        prem_url = await db.get_premium_url()
         return await message.reply(
-            "⛔ Premium feature!\n\n"
-            "Upgrade to Premium to submit requests:",
+            "❌ Only premium users can make requests.",
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton("💎 Get Premium", callback_data="premium")]
+                [InlineKeyboardButton("💎 Get Premium", url=prem_url)]
             ])
         )
 
-    # Flood check
     if await is_request_flood(user.id):
         return await message.reply(
             "⚠️ Too many requests! Please wait 1 hour.",
             quote=True
         )
 
-    # Validate request content
     if len(message.text.split()) < 2:
         return await message.reply(
             "📝 Please include your request.\n"
@@ -412,7 +455,6 @@ async def request_command(client: Client, message: Message):
     request_text = message.text.split(maxsplit=1)[1]
 
     try:
-        # Send to admin channel
         await client.send_message(
             ADMIN_CHANNEL,
             f"🎯 <b>New Premium Request</b>\n\n"
@@ -425,10 +467,8 @@ async def request_command(client: Client, message: Message):
             ])
         )
 
-        # Count it only after it was sent successfully
         await log_request_attempt(user.id)
 
-        # Confirm to user
         await message.reply(
             "✅ Your request has been sent to our team!\n"
             "We'll notify you when it's available.",
@@ -442,4 +482,5 @@ async def request_command(client: Client, message: Message):
             quote=True
         )
 
-#==========================================================================================##
+# ================================================================================
+
