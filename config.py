@@ -55,33 +55,7 @@ HELP_TXT = (
     "• /request &lt;name&gt; — request content (premium only)\n"
     "• /help — this list</b>"
 )
-#--------------------------------------------
-BOT_STATS_TEXT = "<b>BOT UPTIME</b>\n{uptime}"
-USER_REPLY_TEXT = "ʙᴀᴋᴋᴀ ! ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴍʏ ꜱᴇɴᴘᴀɪ!!"
 
-#==========================(BUY PREMIUM)====================#
-
-OWNER_TAG = os.environ.get("OWNER_TAG", "AdultsArcBot")
-#UPI_ID = os.environ.get("UPI_ID", "san-shne@axl")
-#QR_PIC = os.environ.get("QR_PIC", "http://postimg.cc/BjnSpHpt")
-SCREENSHOT_URL = os.environ.get("SCREENSHOT_URL", f"t.me/AdultsArcBot")
-PREMIUM_URL = os.environ.get("PREMIUM_URL", f"t.me/AdultsArcBot")
-#--------------------------------------------
-
-PREMIUM_TXT = """👋 ʜɪ ʙʀᴏ ᴏʀ sɪs
-
-<blockquotes>🎁 ᴘʀᴇᴍɪᴜᴍ ғᴇᴀᴛᴜʀᴇ ʙᴇɴᴇғɪᴛs:</blockquotes>
-
-<blockquote>›› ɴᴏ ɴᴇᴇᴅ ᴛᴏ ᴏᴘᴇɴ ʟɪɴᴋꜱ
-❏ ɢᴇᴛ ᴅɪʀᴇᴄᴛ ғɪʟᴇs
-›› ᴀᴅ-ғʀᴇᴇ ᴇxᴘᴇʀɪᴇɴᴄᴇ
-❏ ᴜɴʟɪᴍɪᴛᴇᴅ ᴀᴅᴜʟᴛ ᴄᴏɴᴛᴇɴᴛ
-›› ꜰᴜʟʟ ᴀᴅᴍɪɴ sᴜᴘᴘᴏʀᴛ
-❏ ʀᴇǫᴜᴇsᴛ ᴡɪʟʟ ʙᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ ɪɴ 𝟷ʜ [ ɪꜰ ᴀᴠᴀɪʟᴀʙʟᴇ ]</blockquote>
-
-›› ᴄʜᴇᴄᴋᴏᴜᴛ ᴘʀᴇᴍɪᴜᴍ ᴘʟᴀɴs ᴘʀɪᴄᴇs: <b><a href=https://t.me/Premium_Arc/5>ᴄʟɪᴄᴋ ʜᴇʀᴇ</a></b>
-
-<u>‼️ ᴀғᴛᴇʀ sᴇɴᴅɪɴɢ ᴀ sᴄʀᴇᴇɴsʜᴏᴛ ᴘʟᴇᴀsᴇ ɢɪᴠᴇ ᴜs sᴏᴍᴇ ᴛɪᴍᴇ ᴛᴏ ᴀᴅᴅ ʏᴏᴜ ɪɴ ᴛʜᴇ ᴘʀᴇᴍɪᴜᴍ ʟɪsᴛ.</u>"""
 
 #===================(END)========================#
 
