@@ -295,6 +295,16 @@ class SS_BOTZ:
         await self._set_settings({"protect_content": bool(enable)})
 
     # ═════════════════════════════════════════════════════════════════
+    #  PREMIUM URL  (buy-now link, editable from settings → Premium)
+    # ═════════════════════════════════════════════════════════════════
+    async def get_premium_url(self):
+        doc = await self._get_settings()
+        return doc.get("premium_url", "https://t.me/AdultsArcBot")
+
+    async def set_premium_url(self, url: str):
+        await self._set_settings({"premium_url": url.strip()})
+    
+    # ═════════════════════════════════════════════════════════════════
     #  CAPTION
     # ═════════════════════════════════════════════════════════════════
     async def set_custom_caption(self, caption: str):
