@@ -399,11 +399,11 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
 #  PREMIUM  (with buy-url managed here)
 # ═══════════════════════════════════════════════════════════════════════
 async def _premium_panel(client: Client):
-    from database.db_premium import list_premium_users
-    active = await list_premium_users()
+    from database.db_premium import count_premium_users
+    count = await count_premium_users()
     url = await db.get_premium_url()
     text = (
-        f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({len(active)})</b>\n\n"
+        f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({count})</b>\n\n"
         f"<blockquote>Premium users skip verification and shortener.</blockquote>\n\n"
         f"<b>🔗 Bᴜʏ URL:</b>\n<code>{url}</code>"
     )
