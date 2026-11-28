@@ -481,6 +481,32 @@ async def request_command(client: Client, message: Message):
             "❌ Failed to send your request. Please try again later.",
             quote=True
         )
+        
+# ═══════════════════════════════════════════════════════════════════════
+#  Response for Other None Related or UnWanted Messages
+# ═══════════════════════════════════════════════════════════════════════
+@Bot.on_message(filters.private & filters.text)
+async def fallback_text_handler(client, message):
+    uid = message.from_user.id
+    if uid == OWNER_ID or await db.admin_exist(uid):
+        return
+    from plugins.panel import PENDING
+    if (message.chat.id, uid) in PENDING:
+        return
+    text = (message.text or "").strip()
+    if text.startswith("/") and text[1:].split()[0].split("@")[0].lower() in {
+        "start", "help", "request", "profile"
+    }:
+        return
+    await message.reply(FALLBACK_MSG, quote=True)
 
-# ================================================================================
 
+@Bot.on_message(filters.private & ~filters.text & ~filters.service)
+async def fallback_media_handler(client, message):
+    uid = message.from_user.id
+    if uid == OWNER_ID or await db.admin_exist(uid):
+        return
+    from plugins.panel import PENDING
+    if (message.chat.id, uid) in PENDING:
+        return
+    await message.reply(FALLBACK_MSG, quote=True)
