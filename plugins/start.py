@@ -297,7 +297,7 @@ async def not_joined(client: Client, message: Message):
                 except Exception as e:
                     print(f"Error with chat {chat_id}: {e}")
                     return await temp.edit(
-                        f"<b>! Error, Contact developer: @SSadminRobot</b>\n"
+                        f"<b>! Error, Contact developer: @{OWNER}</b>\n"
                         f"<blockquote>{e}</blockquote>"
                     )
 
@@ -323,7 +323,7 @@ async def not_joined(client: Client, message: Message):
     except Exception as e:
         print(f"Final Error: {e}")
         await temp.edit(
-            f"<b>! Error, Contact developer: @SSadminRobot</b>\n"
+            f"<b>! Error, Contact developer: @{OWNER}</b>\n"
             f"<blockquote>{e}</blockquote>"
         )
 
@@ -348,7 +348,7 @@ async def profile_cmd(client: Client, message: Message):
         details_line = ""
         ads_line = "🔸 Ads: Enabled"
         req_line = "🔸 Requests: Disabled"
-        footer = f"\n\n🔓 Unlock Premium to get more benefits Contact: @{OWNER_TAG}"
+        footer = f"\n\n🔓 Unlock Premium to get more benefits Contact: @{OWNER}"
 
     body = f"👤 Your Profile:\n\n{plan_line}\n"
     if details_line:
