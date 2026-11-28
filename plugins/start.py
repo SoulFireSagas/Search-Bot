@@ -369,14 +369,13 @@ async def profile_cmd(client: Client, message: Message):
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('help') & filters.private)
 async def help_cmd(client: Client, message: Message):
-    await message.reply_photo(
-        photo=HELP_PIC,
-        caption=HELP_TXT,
+    await message.reply_text(
+        text=HELP_TXT,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
              InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
         ]),
-        message_effect_id=5104841245755180586,
+        disable_web_page_preview=True,
     )
 
 
