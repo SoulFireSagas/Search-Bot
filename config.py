@@ -11,6 +11,7 @@ API_HASH = os.environ.get("API_HASH", "60bb37bddecb48c27c3e86906a077603") #Your 
 #--------------------------------------------
 
 CHANNEL_ID = int(os.environ.get("CHANNEL_ID", "-1002836652072")) #Your db channel Id
+ADMIN_CHANNEL = int(os.environ.get("ADMIN_CHANNEL", "-1002393231735"))
 OWNER = os.environ.get("OWNER", "AdultsArcBot") # Owner username without @
 OWNER_ID = int(os.environ.get("OWNER_ID", "2010016480")) # Owner id
 #--------------------------------------------
@@ -34,60 +35,26 @@ NON_SHORT_MSG = '⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ �
 SHORTENER_PIC = os.environ.get("SHORTENER_PIC", "img/shortner.jpg")
 
 #--------------------------------------------
-
-#--------------------------------------------
-HELP_TXT = """<b>⁉️ Hᴇʟʟᴏ {mention} ~
-
-<blockquote expandable>➪ I ᴀᴍ ᴀ ᴘʀɪᴠᴀᴛᴇ ғɪʟᴇ sʜᴀʀɪɴɢ ʙᴏᴛ, ᴍᴇᴀɴᴛ ᴛᴏ ᴘʀᴏᴠɪᴅᴇ ғɪʟᴇs ᴀɴᴅ ɴᴇᴄᴇssᴀʀʏ sᴛᴜғғ ᴛʜʀᴏᴜɢʜ sᴘᴇᴄɪᴀʟ ʟɪɴᴋ ғᴏʀ sᴘᴇᴄɪғɪᴄ ᴄʜᴀɴɴᴇʟs.
-
-➪ Iɴ ᴏʀᴅᴇʀ ᴛᴏ ɢᴇᴛ ᴛʜᴇ ғɪʟᴇs ʏᴏᴜ ʜᴀᴠᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ᴀʟʟ ᴍᴇɴᴛɪᴏɴᴇᴅ ᴄʜᴀɴɴᴇʟ ᴛʜᴀᴛ ɪ ᴘʀᴏᴠɪᴅᴇ ʏᴏᴜ ᴛᴏ ᴊᴏɪɴ. Yᴏᴜ ᴄᴀɴ ɴᴏᴛ ᴀᴄᴄᴇss ᴏʀ ɢᴇᴛ ᴛʜᴇ ғɪʟᴇs ᴜɴʟᴇss ʏᴏᴜ ᴊᴏɪɴᴇᴅ ᴀʟʟ ᴄʜᴀɴɴᴇʟs.
-
-➪ Sᴏ ᴊᴏɪɴ Mᴇɴᴛɪᴏɴᴇᴅ Cʜᴀɴɴᴇʟs ᴛᴏ ɢᴇᴛ Fɪʟᴇs ᴏʀ ɪɴɪᴛɪᴀᴛᴇ ᴍᴇssᴀɢᴇs...</blockquote>
-
-◈ Sᴛɪʟʟ ʜᴀᴠᴇ ᴅᴏᴜʙᴛs, ᴄᴏɴᴛᴀᴄᴛ ʙᴇʟᴏᴡ ᴘᴇʀsᴏɴs/ɢʀᴏᴜᴘ ᴀs ᴘᴇʀ ʏᴏᴜʀ ɴᴇᴇᴅ !</b>"""
-
-ABOUT_TXT = "<b>›› ᴍʏ ɴᴀᴍᴇ: <a href=https://t.me/AlyaArcBot>ᴀʟʏᴀ</a>\n<blockquote expandable>›› ᴜᴘᴅᴀᴛᴇs ᴄʜᴀɴɴᴇʟ:<a href=https://t.me/Adults_Arc> ᴀᴅᴜʟᴛꜱ ᴀʀᴄ</a>\n›› ᴏᴡɴᴇʀ: <a href=https://t.me/AdultsArcBot> ꜱꜱ ᴀᴅᴍɪɴ</a>\n›› ʟᴀɴɢᴜᴀɢᴇ:<a href=https://docs.python.org/3> Pʏᴛʜᴏɴ 3</a>\n›› ʟɪʙʀᴀʀʏ:<a href=https://docs.pyrogram.org> Pʏʀᴏɢʀᴀᴍ ᴠ2</a>\n›› ᴅᴀᴛᴀʙᴀsᴇ:<a href=https://www.mongodb.com/docs> Mᴏɴɢᴏ ᴅʙ</a>\n›› ᴅᴇᴠᴇʟᴏᴘᴇʀ : <a href=https://t.me/SS_botz>ꜱꜱ ʙᴏᴛᴢ</a></blockquote></b>"
-
-FM_TXT = """<b>›› ʙᴏᴛ ᴄʜᴀɴɴᴇʟ : <a href=https://t.me/SS_botz>ꜱꜱ ʙᴏᴛᴢ</a>
-
-<blockquote expandable>›› ᴀᴅᴜʟᴛ ᴄʜᴀɴɴᴇʟs: <a href=https://t.me/Adults_Arc>ᴀᴅᴜʟᴛꜱ ᴀʀᴄ</a>
-›› ᴍᴏᴠɪᴇs: <a href=https://t.me/SS_Movies_Series>ꜱꜱ ᴍᴏᴠɪᴇꜱ ꜱᴇʀɪᴇꜱ</a></blockquote></b>"""
-#--------------------------------------------
-#--------------------------------------------
 START_MSG = os.environ.get("START_MESSAGE", "<b>◈ ʜᴇʏ!!, {mention} ~\n\n<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>")
 FORCE_MSG = os.environ.get("FORCE_SUB_MESSAGE", "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n<b>ʏᴏᴜʀ ғɪʟᴇ ɪs ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋs ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ sᴜʙsᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟs ʏᴇᴛ, sᴜʙsᴄʀɪʙᴇ ɴᴏᴡ ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇs.</b>")
+FALLBACK_MSG = os.environ.get("FALLBACK_MSG", "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ᴊᴏɪɴ - @AdultsArcBot</blockquote></b>")
 
-CMD_TXT = """<blockquote><b>» ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs:</b></blockquote>
+ABOUT_TXT = (
+    "<b><i>ᴀʙᴏᴜᴛ ᴜs...\n\n"
+    "‣ ᴍᴀᴅᴇ ғᴏʀ : @Adults_Arc\n"
+    "‣ ᴏᴡɴᴇʀ : @AdultsArcBot\n"
+    "‣ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : @FP_Networks\n"
+    "‣ ᴅᴇᴠᴇʟᴏᴘᴇʀ : @Adults_Arc\n\n"
+    "ᴀᴅɪᴏs !!</i></b>"
+)
 
-<b>›› /dlt_time :</b> sᴇᴛ ᴀᴜᴛᴏ ᴅᴇʟᴇᴛᴇ ᴛɪᴍᴇ
-<b>›› /check_dlt_time :</b> ᴄʜᴇᴄᴋ ᴄᴜʀʀᴇɴᴛ ᴅᴇʟᴇᴛᴇ ᴛɪᴍᴇ
-<b>›› /dbroadcast :</b> ʙʀᴏᴀᴅᴄᴀsᴛ ᴅᴏᴄᴜᴍᴇɴᴛ / ᴠɪᴅᴇᴏ
-<b>›› /ban :</b> ʙᴀɴ ᴀ ᴜꜱᴇʀ
-<b>›› /unban :</b> ᴜɴʙᴀɴ ᴀ ᴜꜱᴇʀ
-<b>›› /banlist :</b> ɢᴇᴛ ʟɪsᴛ ᴏꜰ ʙᴀɴɴᴇᴅ ᴜꜱᴇʀs
-<b>›› /addchnl :</b> ᴀᴅᴅ ꜰᴏʀᴄᴇ sᴜʙ ᴄʜᴀɴɴᴇʟ
-<b>›› /delchnl :</b> ʀᴇᴍᴏᴠᴇ ꜰᴏʀᴄᴇ sᴜʙ ᴄʜᴀɴɴᴇʟ
-<b>›› /listchnl :</b> ᴠɪᴇᴡ ᴀᴅᴅᴇᴅ ᴄʜᴀɴɴᴇʟs
-<b>›› /fsub_mode :</b> ᴛᴏɢɢʟᴇ ꜰᴏʀᴄᴇ sᴜʙ ᴍᴏᴅᴇ
-<b>›› /pbroadcast :</b> sᴇɴᴅ ᴘʜᴏᴛᴏ ᴛᴏ ᴀʟʟ ᴜꜱᴇʀs
-<b>›› /add_admin :</b> ᴀᴅᴅ ᴀɴ ᴀᴅᴍɪɴ
-<b>›› /deladmin :</b> ʀᴇᴍᴏᴠᴇ ᴀɴ ᴀᴅᴍɪɴ
-<b>›› /admins :</b> ɢᴇᴛ ʟɪsᴛ ᴏꜰ ᴀᴅᴍɪɴs
-<b>›› /addpremium :</b> ᴀᴅᴅ ᴀ ᴘʀᴇᴍɪᴜᴍ ᴜꜱᴇʀ
-<b>›› /premium_users :</b> ʟɪsᴛ ᴀʟʟ ᴘʀᴇᴍɪᴜᴍ ᴜꜱᴇʀs
-<b>›› /remove_premium :</b> ʀᴇᴍᴏᴠᴇ ᴘʀᴇᴍɪᴜᴍ ꜰʀᴏᴍ ᴀ ᴜꜱᴇʀ
-<b>›› /myplan :</b> ᴄʜᴇᴄᴋ ʏᴏᴜʀ ᴘʀᴇᴍɪᴜᴍ sᴛᴀᴛᴜs
-<b>›› /count :</b> ᴄᴏᴜɴᴛ verifications
-"""
-
-CMD2_TXT = """<blockquote><b>» ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs:</b></blockquote>
-
-<b>›› /broadcast :</b> ɴᴏʀᴍᴀʟ ʙʀᴏᴀᴅᴄᴀꜱᴛ
-<b>›› /batch :</b> ʙᴀᴛᴄʜ ᴛᴏ ꜱᴇɴᴅ
-<b>›› /genlink :</b> ɢᴇɴᴇʀᴀᴛᴇ ʟɪɴᴋ
-<b>›› /custom_batch :</b> ᴄᴜꜱᴛᴏᴍɪᴢᴇ ʙᴀᴛᴄʜ
-<b>›› /help :</b> ʜᴇʟᴘ ᴛᴏ ᴋɴᴏᴡ ᴀʙᴏᴜᴛ ᴛʜɪꜱ ʙᴏᴛ
-"""
+HELP_TXT = (
+    "<b>📖 ʜᴇʟᴘ...\n\n"
+    "• /start — start the bot\n"
+    "• /profile — your premium status and plan\n"
+    "• /request &lt;name&gt; — request content (premium only)\n"
+    "• /help — this list</b>"
+)
 #--------------------------------------------
 BOT_STATS_TEXT = "<b>BOT UPTIME</b>\n{uptime}"
 USER_REPLY_TEXT = "ʙᴀᴋᴋᴀ ! ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴍʏ ꜱᴇɴᴘᴀɪ!!"
