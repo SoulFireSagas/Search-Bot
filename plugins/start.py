@@ -355,13 +355,7 @@ async def profile_cmd(client: Client, message: Message):
         body += f"{details_line}\n"
     body += f"{ads_line}\n{req_line}{footer}"
 
-    prem_url = await db.get_premium_url()
-    await message.reply(
-        f"<b>{body}</b>",
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
-        ]),
-    )
+    await message.reply(f"<b>{body}</b>")
 
 
 # ═══════════════════════════════════════════════════════════════════════
