@@ -396,7 +396,7 @@ async def cc_cmd(client: Bot, message: Message):
         "/spoiler — reply to photo, resend as spoiler\n"
         "/hidespoiler — alias of /spoiler\n"
         "/fbroadcast — broadcast to all bots\n"
-        "/fdbroadcast &lt;secs&gt; — broadcast all bots with auto-delete\n"</blockquote>"
+        "/fdbroadcast &lt;secs&gt; — broadcast all bots with auto-delete\n</blockquote>"
     )
     await message.reply(text)
 
