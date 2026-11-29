@@ -11,8 +11,8 @@ from logging.handlers import RotatingFileHandler
 BOTS = [
     {
         "bot_id":      "bot1",
-        "token":       os.environ.get("TG_BOT_TOKEN_1", ""),
-        "channel_id":  int(os.environ.get("CHANNEL_ID_1", "0")),
+        "token":       os.environ.get("TG_BOT_TOKEN_1", "7205161672:AAFb6nzlZCG7JozZfaJr7uld62npJSIqClk"),
+        "channel_id":  int(os.environ.get("CHANNEL_ID_1", "-1002836652072")),
 
         "start_pic":     os.environ.get("START_PIC_1",  "img/start.png"),
         "force_pic":     os.environ.get("FORCE_PIC_1",  "img/fsub.png"),
