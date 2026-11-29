@@ -65,12 +65,12 @@ BOTS = [
 
     {
         "bot_id":      "bot2",
-        "token":       os.environ.get("TG_BOT_TOKEN_2", ""),
-        "channel_id":  int(os.environ.get("CHANNEL_ID_2", "0")),
+        "token":       os.environ.get("TG_BOT_TOKEN_2", "7802988016:AAE9GZsuCugjtmPQWCNNryL_LDdNNwsF0x0"),
+        "channel_id":  int(os.environ.get("CHANNEL_ID_2", "-1002791276854")),
 
-        "start_pic":     os.environ.get("START_PIC_2",  "img/start2.png"),
-        "force_pic":     os.environ.get("FORCE_PIC_2",  "img/fsub2.png"),
-        "shortener_pic": os.environ.get("SHORTENER_PIC_2", "img/shortner2.jpg"),
+        "start_pic":     os.environ.get("START_PIC_2",  "img/start.png"),
+        "force_pic":     os.environ.get("FORCE_PIC_2",  "img/fsub.png"),
+        "shortener_pic": os.environ.get("SHORTENER_PIC_2", "img/shortner.jpg"),
 
         "short_msg":     os.environ.get(
             "SHORT_MSG_2",
