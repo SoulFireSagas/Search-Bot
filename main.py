@@ -68,7 +68,11 @@ async def main():
     for bot in clients:
         await bot.start()
 
-    # ── 3) Scheduler (one per deployment, jobs loop over clients) ─
+    # ── 3) Attach cross-bot reference (for /fbroadcast) ───────────
+    for bot in clients:
+        bot._all_clients = clients
+
+    # ── 4) Scheduler (one per deployment, jobs loop over clients) ─
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 
     scheduler.add_job(
@@ -82,7 +86,7 @@ async def main():
     )
     scheduler.start()
 
-    # ── 4) Web server (one per deployment) ────────────────────────
+    # ── 5) Web server (one per deployment) ────────────────────────
     app = web.AppRunner(await web_server())
     await app.setup()
     await web.TCPSite(app, "0.0.0.0", PORT).start()
@@ -92,7 +96,7 @@ async def main():
         f"{', '.join(b.bot_id for b in clients)}"
     )
 
-    # ── 5) Block forever ──────────────────────────────────────────
+    # ── 6) Block forever ──────────────────────────────────────────
     await asyncio.Event().wait()
 
 
