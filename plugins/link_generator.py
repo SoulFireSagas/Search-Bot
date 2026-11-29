@@ -54,7 +54,7 @@ async def _copy_to_db_and_link(client: Client, msg: Message) -> str:
 #  /batch  —  one link for a range of messages in the DB channel
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & admin & filters.command('batch'))
-async def batch(client: Client, message: Message):
+async def batch(client: Bot, message: Message):
     # ── first message ────────────────────────────────────────────
     while True:
         try:
@@ -122,7 +122,7 @@ async def batch(client: Client, message: Message):
 #  /genlink  —  one link for an existing message in the DB channel
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & admin & filters.command('genlink'))
-async def link_generator(client: Client, message: Message):
+async def link_generator(client: Bot, message: Message):
     while True:
         try:
             channel_message = await client.ask(
@@ -161,7 +161,7 @@ async def link_generator(client: Client, message: Message):
 #  /custom_batch  —  collect multiple messages → one range link
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & admin & filters.command("custom_batch"))
-async def custom_batch(client: Client, message: Message):
+async def custom_batch(client: Bot, message: Message):
     collected = []
     STOP_KEYBOARD = ReplyKeyboardMarkup([["STOP"]], resize_keyboard=True)
 
@@ -224,13 +224,7 @@ async def custom_batch(client: Client, message: Message):
 #  /gl  —  auto-upload + auto-link  (60-second multi-file window)
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & admin & filters.command('gl'))
-async def gl_command(client: Client, message: Message):
-    """
-    /gl
-      • Sends files within 60s → each file is auto-copied to the DB channel
-      • Replies with a link per file as soon as it's uploaded
-      • Send /done to finish early, or wait for the 60s timeout
-    """
+async def gl_command(client: Bot, message: Message):
     await message.reply(
         "<b>📤 Sᴇɴᴅ Fɪʟᴇs Nᴏᴡ</b>\n\n"
         "Send one or more files. Each one gets its own link.\n"
@@ -248,7 +242,6 @@ async def gl_command(client: Client, message: Message):
         if remaining <= 0:
             break
 
-        # ── wait for next incoming message, bounded by remaining time ──
         try:
             msg = await asyncio.wait_for(
                 client.listen(
@@ -267,7 +260,6 @@ async def gl_command(client: Client, message: Message):
         if msg is None:
             break
 
-        # ── /done shortcut ────────────────────────────────────────
         if msg.text and msg.text.strip().lower() == "/done":
             try:
                 await msg.delete()
@@ -275,11 +267,9 @@ async def gl_command(client: Client, message: Message):
                 pass
             break
 
-        # ── ignore other commands (keep listening) ────────────────
         if msg.text and msg.text.startswith("/"):
             continue
 
-        # ── ignore plain text (no media, no caption) ──────────────
         if msg.text and not msg.media:
             await msg.reply(
                 "⚠️ Text ignored — send a file, or /done to finish.",
@@ -287,7 +277,6 @@ async def gl_command(client: Client, message: Message):
             )
             continue
 
-        # ── upload + link ─────────────────────────────────────────
         try:
             link = await _copy_to_db_and_link(client, msg)
         except Exception as e:
@@ -303,7 +292,6 @@ async def gl_command(client: Client, message: Message):
         )
         uploaded += 1
 
-    # ── summary ───────────────────────────────────────────────────
     summary = "<b>✅ Dᴏɴᴇ</b>\n\n"
     if uploaded:
         summary += f"📤 Uploaded: <b>{uploaded}</b> file(s)\n"
@@ -319,12 +307,7 @@ async def gl_command(client: Client, message: Message):
 #  /gl1  —  auto-upload + auto-link  (exactly one file)
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & admin & filters.command('gl1'))
-async def gl1_command(client: Client, message: Message):
-    """
-    /gl1
-      • Waits for exactly one file within 60s
-      • Auto-copies to DB channel → returns the share link
-    """
+async def gl1_command(client: Bot, message: Message):
     await message.reply(
         "<b>📤 Sᴇɴᴅ Oɴᴇ Fɪʟᴇ</b>\n\n⏱ You have <b>60 seconds</b>.",
         quote=True,
@@ -334,7 +317,7 @@ async def gl1_command(client: Client, message: Message):
         msg = await client.ask(
             chat_id=message.chat.id,
             text="Waiting...",
-            filters=~filters.text,     # only media messages
+            filters=~filters.text,
             timeout=60,
         )
     except (asyncio.TimeoutError, TimeoutError):
