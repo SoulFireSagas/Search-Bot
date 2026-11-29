@@ -5,37 +5,39 @@ import asyncio
 import time as _time
 from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus
-from config import *
+from config import OWNER_ID
 from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant
 from shortzy import Shortzy
 from pyrogram.errors import FloodWait
-from database.database import *
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  ADMIN FILTER
+#  ADMIN FILTER  (per-bot — checks the bot's own admin list)
 # ═══════════════════════════════════════════════════════════════════════
 async def check_admin(filter, client, update):
     try:
         user_id = update.from_user.id
-        return any([user_id == OWNER_ID, await db.admin_exist(user_id)])
+        return any([
+            user_id == OWNER_ID,
+            await client.db.admin_exist(user_id),
+        ])
     except Exception as e:
         print(f"! Exception in check_admin: {e}")
         return False
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  FORCE-SUB FILTERS
+#  FORCE-SUB FILTERS  (per-bot — uses client.db)
 # ═══════════════════════════════════════════════════════════════════════
 async def is_subscribed(client, user_id):
-    channel_ids = await db.show_channels()
+    channel_ids = await client.db.show_channels()
     if not channel_ids:
         return True
     if user_id == OWNER_ID:
         return True
     for cid in channel_ids:
         if not await is_sub(client, user_id, cid):
-            mode = await db.get_channel_mode(cid)
+            mode = await client.db.get_channel_mode(cid)
             if mode == "on":
                 await asyncio.sleep(2)
                 if await is_sub(client, user_id, cid):
@@ -53,9 +55,9 @@ async def is_sub(client, user_id, channel_id):
             ChatMemberStatus.MEMBER,
         }
     except UserNotParticipant:
-        mode = await db.get_channel_mode(channel_id)
+        mode = await client.db.get_channel_mode(channel_id)
         if mode == "on":
-            return await db.req_user_exist(channel_id, user_id)
+            return await client.db.req_user_exist(channel_id, user_id)
         return False
     except Exception as e:
         print(f"[!] Error in is_sub(): {e}")
@@ -76,10 +78,10 @@ async def decode(base64_string):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MESSAGE FETCHING
+#  MESSAGE FETCHING  (per-bot db_channel)
 # ═══════════════════════════════════════════════════════════════════════
 async def get_messages(client, message_ids):
-    message_ids = list(message_ids)   # ← fix for range() inputs
+    message_ids = list(message_ids)
     messages = []
     total = 0
     while total != len(message_ids):
@@ -121,7 +123,7 @@ async def get_message_id(client, message):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  TIME FORMATTERS
+#  TIME FORMATTERS  (no state)
 # ═══════════════════════════════════════════════════════════════════════
 def get_readable_time(seconds: int) -> str:
     count = 0
@@ -156,7 +158,7 @@ def get_exp_time(seconds):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SHORTLINK WRAPPER
+#  SHORTLINK WRAPPER  (no state)
 # ═══════════════════════════════════════════════════════════════════════
 async def get_shortlink(url, api, link):
     shortzy = Shortzy(api_key=api, base_site=url)
@@ -164,24 +166,23 @@ async def get_shortlink(url, api, link):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  /request FLOOD CONTROL  (in-memory, resets on bot restart)
+#  /request FLOOD CONTROL  (per-bot — uses client.request_log)
 # ═══════════════════════════════════════════════════════════════════════
-REQUEST_LIMIT  = 3        # max requests per window
-REQUEST_WINDOW = 3600     # window in seconds (1 hour)
-_request_log = {}         # {user_id: [timestamps]}
+REQUEST_LIMIT  = 3
+REQUEST_WINDOW = 3600
 
 
-async def is_request_flood(user_id: int) -> bool:
-    """True if the user already used up their requests in the current window."""
+async def is_request_flood(client, user_id: int) -> bool:
+    """True if the user already used up their requests on THIS bot."""
     now = _time.time()
-    stamps = [t for t in _request_log.get(user_id, []) if now - t < REQUEST_WINDOW]
-    _request_log[user_id] = stamps
+    stamps = [t for t in client.request_log.get(user_id, []) if now - t < REQUEST_WINDOW]
+    client.request_log[user_id] = stamps
     return len(stamps) >= REQUEST_LIMIT
 
 
-async def log_request_attempt(user_id: int):
-    """Record one request for the user."""
-    _request_log.setdefault(user_id, []).append(_time.time())
+async def log_request_attempt(client, user_id: int):
+    """Record one request for the user on THIS bot."""
+    client.request_log.setdefault(user_id, []).append(_time.time())
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -196,4 +197,4 @@ async def check_subscribed(flt, client, update):
 
 
 subscribed = filters.create(check_subscribed)
-admin = filters.create(check_admin)
+admin      = filters.create(check_admin)
