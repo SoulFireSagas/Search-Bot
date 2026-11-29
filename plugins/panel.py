@@ -9,20 +9,24 @@ from pyrogram.types import (
 )
 from pyrogram.errors import MessageNotModified
 
-from bot import Bot, db
-from config import *
+from bot import Bot
+from config import OWNER_ID
 from helper_func import get_exp_time, get_readable_time, admin
+from database.fsettings_helper import (
+    global_add_admin, global_del_admin, global_list_admins,
+    global_add_ban, global_del_ban, global_list_bans,
+    global_add_premium, global_remove_premium, global_list_premium,
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PENDING INPUT
+#  PENDING INPUT  (per-bot — stored on client.pending)
 # ═══════════════════════════════════════════════════════════════════════
-PENDING = {}
 PENDING_TTL = 30
 
 
-def _set_pending(chat_id, user_id, action, extra=None, msg_id=None):
-    PENDING[(chat_id, user_id)] = {
+def _set_pending(client, chat_id, user_id, action, extra=None, msg_id=None):
+    client.pending[(chat_id, user_id)] = {
         "action": action,
         "extra": extra or {},
         "msg_id": msg_id,
@@ -68,37 +72,46 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
 
 async def _render_panel_by_key(client, key):
     if key == "settings":
-        return await build_main_panel()
+        return await build_main_panel(client)
     if key == "p_admin":
-        return await _admins_panel_text()
+        return await _admins_panel_text(client)
     if key == "p_fsub":
         return await _fsub_panel(client)
     if key == "p_caption":
-        return await _caption_panel()
+        return await _caption_panel(client)
     if key == "p_button":
-        return await _button_panel()
+        return await _button_panel(client)
     if key == "p_shortener":
-        return await _shortener_panel()
+        return await _shortener_panel(client)
     if key == "p_verification":
-        return await _verification_panel()
+        return await _verification_panel(client)
     if key == "p_autodel":
-        return await _autodel_panel()
+        return await _autodel_panel(client)
     if key == "p_bans":
         return await _bans_panel(client)
     if key == "p_premium":
         return await _premium_panel(client)
     if key == "p_stats":
         return await _stats_panel(client)
-    return await build_main_panel()
+    # fsettings
+    if key == "fs_main":
+        return await _fs_main_panel(client)
+    if key == "fs_admin":
+        return await _fs_admins_panel(client)
+    if key == "fs_ban":
+        return await _fs_bans_panel(client)
+    if key == "fs_prem":
+        return await _fs_premium_panel(client)
+    return await build_main_panel(client)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN PANEL
+#  MAIN /settings PANEL
 # ═══════════════════════════════════════════════════════════════════════
-async def build_main_panel():
-    protect_on = await db.get_protect_content()
+async def build_main_panel(client):
+    protect_on = await client.db.get_protect_content()
     text = (
-        "<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs</b>\n\n"
+        f"<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs</b> <code>({client.bot_id})</code>\n\n"
         "<blockquote>Tap a section to manage.</blockquote>"
     )
     kb = [
@@ -121,21 +134,22 @@ async def build_main_panel():
 
 
 @Bot.on_message(filters.command("settings") & filters.private & admin)
-async def settings_cmd(client: Client, message: Message):
-    text, kb = await build_main_panel()
+async def settings_cmd(client: Bot, message: Message):
+    text, kb = await build_main_panel(client)
     await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  ADMINS
+#  ADMINS (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
-async def _admins_panel_text():
-    admins = await db.get_all_admins()
+async def _admins_panel_text(client):
+    admins = await client.db.get_all_admins()
     body = "\n".join(f"• <code>{a}</code>" for a in admins) or "<i>— none —</i>"
     text = (
-        f"<b>👤 Aᴅᴍɪɴs ({len(admins)})</b>\n\n"
+        f"<b>👤 Aᴅᴍɪɴs ({len(admins)})</b> <code>({client.bot_id})</code>\n\n"
         f"<blockquote>{body}</blockquote>\n\n"
-        f"<i>Admins can use every panel button and run admin commands.</i>"
+        f"<i>These admins can only manage <b>this bot</b>. "
+        f"Use /fsettings to add global admins.</i>"
     )
     kb = [
         [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_admin_add"),
@@ -148,11 +162,11 @@ async def _admins_panel_text():
 # ═══════════════════════════════════════════════════════════════════════
 #  FORCE-SUB
 # ═══════════════════════════════════════════════════════════════════════
-async def _fsub_panel(client: Client):
-    channels = await db.show_channels()
-    fs_on = (await db.get_fs_timer()) > 0
-    fs_t = await db.get_fs_timer()
-    fs_saved = await db.get_fs_timer_saved()
+async def _fsub_panel(client):
+    channels = await client.db.show_channels()
+    fs_on = (await client.db.get_fs_timer()) > 0
+    fs_t = await client.db.get_fs_timer()
+    fs_saved = await client.db.get_fs_timer_saved()
 
     if not channels:
         body = "<i>— no channels —</i>"
@@ -161,7 +175,7 @@ async def _fsub_panel(client: Client):
         for cid in channels:
             try:
                 chat = await client.get_chat(cid)
-                mode = await db.get_channel_mode(cid)
+                mode = await client.db.get_channel_mode(cid)
                 tag = "🟢 ON " if mode == "on" else "🔴 OFF"
                 lines.append(f"{tag} · <b>{chat.title}</b> · <code>{cid}</code>")
             except Exception:
@@ -205,9 +219,9 @@ async def _fsub_panel(client: Client):
 # ═══════════════════════════════════════════════════════════════════════
 #  CAPTION
 # ═══════════════════════════════════════════════════════════════════════
-async def _caption_panel():
-    cap = await db.get_custom_caption()
-    hide = await db.get_hide_caption()
+async def _caption_panel(client):
+    cap = await client.db.get_custom_caption()
+    hide = await client.db.get_hide_caption()
     preview = short(cap, 120) if cap else "<i>— not set —</i>"
     text = (
         f"<b>📝 Cᴀᴘᴛɪᴏɴ Sᴇᴛᴛɪɴɢs</b>\n\n"
@@ -229,8 +243,8 @@ async def _caption_panel():
 # ═══════════════════════════════════════════════════════════════════════
 #  CHANNEL BUTTON
 # ═══════════════════════════════════════════════════════════════════════
-async def _button_panel():
-    data = await db.get_button()
+async def _button_panel(client):
+    data = await client.db.get_button()
     on = data["enabled"]
     text = (
         f"<b>🔘 Cʜᴀɴɴᴇʟ Bᴜᴛᴛᴏɴ</b>\n\n"
@@ -251,9 +265,9 @@ async def _button_panel():
 # ═══════════════════════════════════════════════════════════════════════
 #  SHORTENER
 # ═══════════════════════════════════════════════════════════════════════
-async def _shortener_panel():
-    cfg = await db.get_shortener_cfg()
-    on = await db.get_shortner_status()
+async def _shortener_panel(client):
+    cfg = await client.db.get_shortener_cfg()
+    on = await client.db.get_shortner_status()
     text = (
         f"<b>🔗 Sʜᴏʀᴛᴇɴᴇʀ</b>\n\n"
         f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
@@ -275,10 +289,10 @@ async def _shortener_panel():
 # ═══════════════════════════════════════════════════════════════════════
 #  VERIFICATION
 # ═══════════════════════════════════════════════════════════════════════
-async def _verification_panel():
-    cfg = await db.get_verification_cfg()
-    on = await db.verification_status()
-    expiry = await db.get_verify_expire()
+async def _verification_panel(client):
+    cfg = await client.db.get_verification_cfg()
+    on = await client.db.verification_status()
+    expiry = await client.db.get_verify_expire()
     text = (
         f"<b>✅ Vᴇʀɪғɪᴄᴀᴛɪᴏɴ</b>\n\n"
         f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
@@ -303,10 +317,10 @@ async def _verification_panel():
 # ═══════════════════════════════════════════════════════════════════════
 #  AUTO-DELETE
 # ═══════════════════════════════════════════════════════════════════════
-async def _autodel_panel():
-    on = await db.get_auto_delete_status()
-    t = await db.get_del_timer()
-    saved = await db.get_del_timer_saved()
+async def _autodel_panel(client):
+    on = await client.db.get_auto_delete_status()
+    t = await client.db.get_del_timer()
+    saved = await client.db.get_del_timer_saved()
     detail = (
         f"✅ ON — every delivered file is deleted after <b>{t}s</b> "
         f"({get_exp_time(t)})."
@@ -335,13 +349,14 @@ async def _autodel_panel():
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  BANS
+#  BANS (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
-async def _bans_panel(client: Client):
-    banned = await db.get_ban_users()
+async def _bans_panel(client):
+    banned = await client.db.get_ban_users()
     text = (
-        f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b>\n\n"
-        f"<blockquote>Banned users cannot use the bot at all.</blockquote>"
+        f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>Banned users cannot use <b>this bot</b>. "
+        f"Use /fsettings for global bans.</blockquote>"
     )
     kb = [
         [InlineKeyboardButton("📄 Vɪᴇᴡ Lɪsᴛ", callback_data="p_ban_list")],
@@ -355,8 +370,8 @@ async def _bans_panel(client: Client):
 BAN_SPLIT_LIMIT = 50
 
 
-async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
-    banned = await db.get_ban_users()
+async def _send_ban_list(client, chat_id: int, reply_to: int = None):
+    banned = await client.db.get_ban_users()
     if not banned:
         return await client.send_message(
             chat_id, "<b>🚫 Bᴀɴ Lɪsᴛ</b>\n\n<i>— empty —</i>",
@@ -396,15 +411,15 @@ async def _send_ban_list(client: Client, chat_id: int, reply_to: int = None):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PREMIUM  (with buy-url managed here)
+#  PREMIUM (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
-async def _premium_panel(client: Client):
-    from database.db_premium import count_premium_users
-    count = await count_premium_users()
-    url = await db.get_premium_url()
+async def _premium_panel(client):
+    count = await client.prem.count_premium_users()
+    url = await client.db.get_premium_url()
     text = (
-        f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({count})</b>\n\n"
-        f"<blockquote>Premium users skip verification and shortener.</blockquote>\n\n"
+        f"<b>💎 Pʀᴇᴍɪᴜᴍ Usᴇʀs ({count})</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>Premium users on <b>this bot</b> skip verification and shortener. "
+        f"Use /fsettings for global premium.</blockquote>\n\n"
         f"<b>🔗 Bᴜʏ URL:</b>\n<code>{url}</code>"
     )
     kb = [
@@ -420,16 +435,16 @@ async def _premium_panel(client: Client):
 # ═══════════════════════════════════════════════════════════════════════
 #  STATS
 # ═══════════════════════════════════════════════════════════════════════
-async def _stats_panel(client: Client):
-    users = await db.full_userbase()
-    admins = await db.get_all_admins()
-    banned = await db.get_ban_users()
-    channels = await db.show_channels()
-    fsub_stats = await db.get_fsub_stats()
-    total_verify = await db.get_total_verify_count()
+async def _stats_panel(client):
+    users = await client.db.full_userbase()
+    admins = await client.db.get_all_admins()
+    banned = await client.db.get_ban_users()
+    channels = await client.db.show_channels()
+    fsub_stats = await client.db.get_fsub_stats()
+    total_verify = await client.db.get_total_verify_count()
     uptime = get_readable_time((datetime.now() - client.uptime).seconds)
 
-    text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b>
+    text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b> <code>({client.bot_id})</code>
 
 <blockquote expandable><b>⏳ Uᴘᴛɪᴍᴇ:</b> <code>{uptime}</code>
 <b>👥 Usᴇʀs:</b> <code>{len(users)}</code>
@@ -443,26 +458,99 @@ async def _stats_panel(client: Client):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PENDING INPUT CONSUMER
+#  /fsettings  — GLOBAL PANEL (owner only)
+# ═══════════════════════════════════════════════════════════════════════
+async def _fs_main_panel(client):
+    text = (
+        "<b>🌐 Gʟᴏʙᴀʟ Sᴇᴛᴛɪɴɢs</b>\n\n"
+        "<blockquote>Writes to <b>ALL bots</b>. "
+        "Owner only.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("👤 Gʟᴏʙᴀʟ Aᴅᴍɪɴs", callback_data="fs_admin")],
+        [InlineKeyboardButton("🚫 Gʟᴏʙᴀʟ Bᴀɴs",   callback_data="fs_ban")],
+        [InlineKeyboardButton("💎 Gʟᴏʙᴀʟ Pʀᴇᴍɪᴜᴍ", callback_data="fs_prem")],
+        [InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_admins_panel(client):
+    admins = await global_list_admins()
+    body = "\n".join(f"• <code>{a}</code>" for a in admins) or "<i>— none —</i>"
+    text = (
+        f"<b>👤 Gʟᴏʙᴀʟ Aᴅᴍɪɴs ({len(admins)})</b>\n\n"
+        f"<blockquote>{body}</blockquote>\n\n"
+        f"<i>Global admins can manage every bot.</i>"
+    )
+    kb = [
+        [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="fs_admin_add"),
+         InlineKeyboardButton("➖ Rᴇᴍᴏᴠᴇ", callback_data="fs_admin_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_bans_panel(client):
+    bans = await global_list_bans()
+    text = (
+        f"<b>🚫 Gʟᴏʙᴀʟ Bᴀɴs ({len(bans)})</b>\n\n"
+        f"<blockquote>Banned on <b>all bots</b>.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Vɪᴇᴡ", callback_data="fs_ban_list")],
+        [InlineKeyboardButton("➕ Bᴀɴ", callback_data="fs_ban_add"),
+         InlineKeyboardButton("➖ Uɴʙᴀɴ", callback_data="fs_ban_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_premium_panel(client):
+    prem = await global_list_premium()
+    text = (
+        f"<b>💎 Gʟᴏʙᴀʟ Pʀᴇᴍɪᴜᴍ ({len(prem)})</b>\n\n"
+        f"<blockquote>Premium on <b>all bots</b>.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Vɪᴇᴡ", callback_data="fs_prem_list")],
+        [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="fs_prem_add"),
+         InlineKeyboardButton("➖ Rᴇᴍᴏᴠᴇ", callback_data="fs_prem_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+@Bot.on_message(filters.command("fsettings") & filters.private)
+async def fsettings_cmd(client: Bot, message: Message):
+    if message.from_user.id != OWNER_ID:
+        return await message.reply("⛔ Owner only.")
+    text, kb = await _fs_main_panel(client)
+    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PENDING INPUT CONSUMER  (handles /settings AND /fsettings)
 # ═══════════════════════════════════════════════════════════════════════
 async def _process_pending(client, message, entry):
     action = entry["action"]
     text = (message.text or "").strip()
 
+    # ── /settings (local) ──────────────────────────────────────
     if action == "admin_add":
         uid = _try_int(text)
         if uid is None or len(str(abs(uid))) < 6:
             return False, "❌ Invalid user ID.", "p_admin"
-        if await db.admin_exist(uid):
+        if await client.db.admin_exist(uid):
             return False, f"⚠️ <code>{uid}</code> is already an admin.", "p_admin"
-        await db.add_admin(uid)
-        return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
+        await client.db.add_admin(uid)
+        return True, f"✅ Admin <code>{uid}</code> added (this bot).", "p_admin"
 
     if action == "fsub_add":
         cid = _try_int(text)
         if cid is None or not str(cid).startswith("-100"):
             return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
-        if await db.channel_exist(cid):
+        if await client.db.channel_exist(cid):
             return False, "⚠️ Already exists.", "p_fsub"
         try:
             chat = await client.get_chat(cid)
@@ -474,13 +562,13 @@ async def _process_pending(client, message, entry):
                 return False, "❌ Bot must be admin there.", "p_fsub"
         except Exception as e:
             return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
-        await db.add_channel(cid)
+        await client.db.add_channel(cid)
         return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
 
     if action == "caption_set":
         if not text:
             return False, "❌ Caption cannot be empty.", "p_caption"
-        await db.set_custom_caption(text)
+        await client.db.set_custom_caption(text)
         return True, "✅ Caption updated.", "p_caption"
 
     if action == "button_set":
@@ -489,7 +577,7 @@ async def _process_pending(client, message, entry):
         label, url = [x.strip() for x in text.split("|", 1)]
         if not label or not url.startswith(("http://", "https://", "tg://")):
             return False, "❌ Invalid text or URL.", "p_button"
-        await db.set_button(label, url)
+        await client.db.set_button(label, url)
         return True, "✅ Button updated.", "p_button"
 
     if action == "shtr_api":
@@ -498,18 +586,18 @@ async def _process_pending(client, message, entry):
         api, url = [x.strip() for x in text.split("|", 1)]
         if not url.startswith(("http://", "https://")):
             return False, "❌ URL must start http(s)://", "p_shortener"
-        old = await db.get_shortener_cfg()
+        old = await client.db.get_shortener_cfg()
         tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
-        await db.set_shortener_cfg(api, url, tut)
+        await client.db.set_shortener_cfg(api, url, tut)
         return True, "✅ Shortener API+URL saved.", "p_shortener"
 
     if action == "shtr_tut":
         if not text.startswith(("http://", "https://")):
             return False, "❌ Must start http(s)://", "p_shortener"
-        old = await db.get_shortener_cfg()
+        old = await client.db.get_shortener_cfg()
         if old["api"] == "Not Set" or old["url"] == "Not Set":
             return False, "⚠️ Set API+URL first.", "p_shortener"
-        await db.set_shortener_cfg(old["api"], old["url"], text)
+        await client.db.set_shortener_cfg(old["api"], old["url"], text)
         return True, "✅ Shortener tutorial saved.", "p_shortener"
 
     if action == "vry_api":
@@ -518,25 +606,25 @@ async def _process_pending(client, message, entry):
         api, url = [x.strip() for x in text.split("|", 1)]
         if not url.startswith(("http://", "https://")):
             return False, "❌ URL must start http(s)://", "p_verification"
-        old = await db.get_verification_cfg()
+        old = await client.db.get_verification_cfg()
         tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
-        await db.set_verification_cfg(api, url, tut)
+        await client.db.set_verification_cfg(api, url, tut)
         return True, "✅ Verification API+URL saved.", "p_verification"
 
     if action == "vry_tut":
         if not text.startswith(("http://", "https://")):
             return False, "❌ Must start http(s)://", "p_verification"
-        old = await db.get_verification_cfg()
+        old = await client.db.get_verification_cfg()
         if old["api"] == "Not Set" or old["url"] == "Not Set":
             return False, "⚠️ Set API+URL first.", "p_verification"
-        await db.set_verification_cfg(old["api"], old["url"], text)
+        await client.db.set_verification_cfg(old["api"], old["url"], text)
         return True, "✅ Verification tutorial saved.", "p_verification"
 
     if action == "vry_exp":
         n = _try_int(text)
         if n is None or n <= 0:
             return False, "❌ Send a positive integer (seconds).", "p_verification"
-        await db.set_verify_expire(n)
+        await client.db.set_verify_expire(n)
         return True, f"✅ Verify expiry: <code>{n}s</code>.", "p_verification"
 
     if action == "dlt_set":
@@ -547,7 +635,7 @@ async def _process_pending(client, message, entry):
             return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_autodel"
         if n > 79200:
             return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_autodel"
-        await db.set_del_timer(n)
+        await client.db.set_del_timer(n)
         state = "ON" if n > 0 else "OFF"
         return True, f"✅ Auto-delete {state} — <code>{n}s</code>.", "p_autodel"
 
@@ -559,7 +647,7 @@ async def _process_pending(client, message, entry):
             return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_fsub"
         if n > 79200:
             return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_fsub"
-        await db.set_fs_timer(n)
+        await client.db.set_fs_timer(n)
         state = f"{n}s" if n > 0 else "never expire"
         return True, f"✅ F-S link expiry: {state}.", "p_fsub"
 
@@ -573,29 +661,29 @@ async def _process_pending(client, message, entry):
             if uid is None or len(str(abs(uid))) < 6:
                 skipped += 1
                 continue
-            if await db.admin_exist(uid) or uid == OWNER_ID:
+            if await client.db.admin_exist(uid) or uid == OWNER_ID:
                 skipped += 1
                 continue
-            if await db.ban_user_exist(uid):
+            if await client.db.ban_user_exist(uid):
                 skipped += 1
                 continue
-            await db.add_ban_user(uid)
+            await client.db.add_ban_user(uid)
             added += 1
-        return True, f"✅ Banned {added}, skipped {skipped}.", "p_bans"
+        return True, f"✅ Banned {added}, skipped {skipped} (this bot).", "p_bans"
 
     if action == "unban_all":
         if text.lower() == "all":
-            for uid in await db.get_ban_users():
-                await db.del_ban_user(uid)
-            return True, "✅ Ban list cleared.", "p_bans"
+            for uid in await client.db.get_ban_users():
+                await client.db.del_ban_user(uid)
+            return True, "✅ Ban list cleared (this bot).", "p_bans"
         ids = [_try_int(t) for t in text.split()]
         ids = [i for i in ids if i]
         if not ids:
             return False, "❌ Send <code>all</code> or user IDs.", "p_bans"
         removed = 0
         for uid in ids:
-            if await db.ban_user_exist(uid):
-                await db.del_ban_user(uid)
+            if await client.db.ban_user_exist(uid):
+                await client.db.del_ban_user(uid)
                 removed += 1
         return True, f"✅ Unbanned {removed}.", "p_bans"
 
@@ -608,44 +696,115 @@ async def _process_pending(client, message, entry):
         unit = parts[2].lower()
         if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
             return False, "❌ Invalid format. Unit: s/m/h/d/y", "p_premium"
-        from database.db_premium import add_premium
-        exp = await add_premium(uid, val, unit)
-        return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
+        exp = await client.prem.add_premium(uid, val, unit)
+        return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code> (this bot).", "p_premium"
 
     if action == "prem_url":
         if not text.startswith(("http://", "https://", "tg://")):
             return False, "❌ Must start http(s):// or tg://", "p_premium"
-        await db.set_premium_url(text)
+        await client.db.set_premium_url(text)
         return True, "✅ Premium buy URL updated.", "p_premium"
+
+    # ── /fsettings (global, owner-only) ────────────────────────
+    if action == "fs_admin_add":
+        uid = _try_int(text)
+        if uid is None or len(str(abs(uid))) < 6:
+            return False, "❌ Invalid user ID.", "fs_admin"
+        await global_add_admin(uid)
+        return True, f"✅ Global admin <code>{uid}</code> added to all bots.", "fs_admin"
+
+    if action == "fs_ban_add":
+        ids = text.split()
+        if not ids:
+            return False, "❌ No IDs given.", "fs_ban"
+        added, skipped = 0, 0
+        for tok in ids:
+            uid = _try_int(tok)
+            if uid is None or len(str(abs(uid))) < 6:
+                skipped += 1
+                continue
+            if uid == OWNER_ID:
+                skipped += 1
+                continue
+            await global_add_ban(uid)
+            added += 1
+        return True, f"✅ Globally banned {added}, skipped {skipped}.", "fs_ban"
+
+    if action == "fs_ban_rm":
+        if text.lower() == "all":
+            for uid in await global_list_bans():
+                await global_del_ban(uid)
+            return True, "✅ Global ban list cleared.", "fs_ban"
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", "fs_ban"
+        removed = 0
+        for uid in ids:
+            await global_del_ban(uid)
+            removed += 1
+        return True, f"✅ Globally unbanned {removed}.", "fs_ban"
+
+    if action == "fs_prem_add":
+        parts = text.split()
+        if len(parts) != 3:
+            return False, "❌ Format: <code>user_id value unit</code>", "fs_prem"
+        uid = _try_int(parts[0])
+        val = _try_int(parts[1])
+        unit = parts[2].lower()
+        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
+            return False, "❌ Invalid format. Unit: s/m/h/d/y", "fs_prem"
+        results = await global_add_premium(uid, val, unit)
+        bots = ", ".join(f"{b}" for b, _ in results)
+        return True, f"✅ <code>{uid}</code> premium globally on: {bots}.", "fs_prem"
+
+    if action == "fs_prem_rm":
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send user IDs.", "fs_prem"
+        removed = 0
+        for uid in ids:
+            await global_remove_premium(uid)
+            removed += 1
+        return True, f"✅ Globally removed premium for {removed} user(s).", "fs_prem"
 
     return False, "⚠️ Unknown action.", "settings"
 
 
+# ═══════════════════════════════════════════════════════════════════════
+#  PENDING INPUT HANDLER
+# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & filters.text & ~filters.command([
-    "start", "help", "settings", "plan", "myplan", "request", "profile", "cc",
-    "ban", "unban", "banlist", "broadcast", "pbroadcast", "dbroadcast",
+    "start", "help", "settings", "fsettings", "request", "profile", "cc",
+    "broadcast", "pbroadcast", "dbroadcast",
     "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
-    "addpremium", "remove_premium", "premium_users", "count",
 ]))
-async def pending_input_handler(client: Client, message: Message):
+async def pending_input_handler(client: Bot, message: Message):
     key = (message.chat.id, message.from_user.id)
-    entry = PENDING.get(key)
+    entry = client.pending.get(key)
     if not entry:
         return
-    if not (message.from_user.id == OWNER_ID or await db.admin_exist(message.from_user.id)):
+    uid = message.from_user.id
+    if not (uid == OWNER_ID or await client.db.admin_exist(uid)):
         return
 
+    # /fsettings actions require OWNER
+    action = entry["action"]
+    if action.startswith("fs_") and uid != OWNER_ID:
+        client.pending.pop(key, None)
+        return await message.reply("⛔ Owner only.", quote=True)
+
     if _expired(entry):
-        PENDING.pop(key, None)
+        client.pending.pop(key, None)
         return await message.reply(
-            "⌛ <b>Time expired.</b>\nThe 30-second window has passed. "
-            "Start again from /settings.",
+            "⌛ <b>Time expired.</b>\nThe 30-second window has passed.",
             quote=True,
         )
 
     ok, text, back = await _process_pending(client, message, entry)
 
-    PENDING.pop(key, None)
+    client.pending.pop(key, None)
     try:
         await message.delete()
     except Exception:
