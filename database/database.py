@@ -35,23 +35,23 @@ def new_user(id):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN DB CLASS
+#  MAIN DB CLASS  (per-bot — pass bot_id at construction)
 # ═══════════════════════════════════════════════════════════════════════
 class SS_BOTZ:
 
-    def __init__(self, DB_URI, DB_NAME):
+    def __init__(self, DB_URI, DB_NAME, bot_id: str):
         self.dbclient = motor.motor_asyncio.AsyncIOMotorClient(DB_URI)
         self.database = self.dbclient[DB_NAME]
+        self.bot_id = bot_id
 
-        # ── Per-user / per-row collections ──────────────────────────
-        self.user_data              = self.database['users']
-        self.count_data             = self.database['count']
-        self.banned_user_data       = self.database['banned_user']
-        self.rqst_fsub_Channel_data = self.database['request_forcesub_channel']
+        # ── Per-bot collections (suffixed with _<bot_id>) ──────────
+        self.user_data              = self.database[f'users_{bot_id}']
+        self.count_data             = self.database[f'count_{bot_id}']
+        self.banned_user_data       = self.database[f'banned_user_{bot_id}']
+        self.rqst_fsub_Channel_data = self.database[f'request_fsub_{bot_id}']
 
-        # ── Single-collection, 3 documents ──────────────────────────
-        self.bot_stgs               = self.database['bot_stgs']
-        # docs: {"_id": "bot_settings"}, {"_id": "admins"}, {"_id": "fsub"}
+        # ── Per-bot settings collection (3 docs: settings, admins, fsub) ──
+        self.bot_stgs               = self.database[f'bot_settings_{bot_id}']
 
     # ═════════════════════════════════════════════════════════════════
     #  INTERNAL HELPERS
@@ -101,7 +101,7 @@ class SS_BOTZ:
         return r[0]["total"] if r else 0
 
     # ═════════════════════════════════════════════════════════════════
-    #  ADMINS
+    #  ADMINS  (per-bot — stored in bot_settings_<bot_id> doc _id="admins")
     # ═════════════════════════════════════════════════════════════════
     async def get_all_admins(self):
         doc = await self.bot_stgs.find_one({"_id": "admins"})
@@ -121,7 +121,7 @@ class SS_BOTZ:
         )
 
     # ═════════════════════════════════════════════════════════════════
-    #  BANNED USERS
+    #  BANNED USERS  (per-bot)
     # ═════════════════════════════════════════════════════════════════
     async def ban_user_exist(self, user_id: int):
         return bool(await self.banned_user_data.find_one({'_id': user_id}))
@@ -139,7 +139,7 @@ class SS_BOTZ:
         return [d['_id'] for d in docs]
 
     # ═════════════════════════════════════════════════════════════════
-    #  FORCE-SUB CHANNELS
+    #  FORCE-SUB CHANNELS  (per-bot — stored in bot_settings_<bot_id> doc _id="fsub")
     # ═════════════════════════════════════════════════════════════════
     async def show_channels(self):
         doc = await self.bot_stgs.find_one({"_id": "fsub"})
@@ -222,7 +222,7 @@ class SS_BOTZ:
         return int(channel_id) in await self.show_channels()
 
     # ═════════════════════════════════════════════════════════════════
-    #  TIMERS  (auto-delete + fsub expiry, with saved-value memory)
+    #  TIMERS  (auto-delete + fsub expiry)
     # ═════════════════════════════════════════════════════════════════
     async def set_del_timer(self, value: int):
         value = int(value)
@@ -243,7 +243,6 @@ class SS_BOTZ:
         return (await self.get_del_timer()) > 0
 
     async def toggle_auto_delete(self, enable: bool):
-        """ON → restore saved timer. OFF → remember current value, then set 0."""
         if enable:
             saved = await self.get_del_timer_saved()
             await self._set_settings({"del_timer": saved})
@@ -270,7 +269,6 @@ class SS_BOTZ:
         return int(doc.get("forcesub_exp_saved", DEFAULT_FS_EXPIRY_TIMER))
 
     async def toggle_fs_timer(self, enable: bool):
-        """ON → restore saved expiry. OFF → remember current value, then set 0."""
         if enable:
             saved = await self.get_fs_timer_saved()
             await self._set_settings({"forcesub_exp": saved})
@@ -295,7 +293,7 @@ class SS_BOTZ:
         await self._set_settings({"protect_content": bool(enable)})
 
     # ═════════════════════════════════════════════════════════════════
-    #  PREMIUM URL  (buy-now link, editable from settings → Premium)
+    #  PREMIUM URL  (per-bot, editable from /settings → Premium)
     # ═════════════════════════════════════════════════════════════════
     async def get_premium_url(self):
         doc = await self._get_settings()
@@ -303,7 +301,7 @@ class SS_BOTZ:
 
     async def set_premium_url(self, url: str):
         await self._set_settings({"premium_url": url.strip()})
-    
+
     # ═════════════════════════════════════════════════════════════════
     #  CAPTION
     # ═════════════════════════════════════════════════════════════════
@@ -378,7 +376,7 @@ class SS_BOTZ:
         return bool(doc.get("shortener", {}).get("enabled", False))
 
     # ═════════════════════════════════════════════════════════════════
-    #  TUTORIAL  (stored under shortener.tutorial)
+    #  TUTORIAL
     # ═════════════════════════════════════════════════════════════════
     async def set_tutorial(self, url: str):
         await self._set_settings({"shortener.tutorial": url})
@@ -445,6 +443,3 @@ class SS_BOTZ:
         cur['verified_time'] = verified_time
         cur['link']          = link
         await self.db_update_verify_status(user_id, cur)
-
-
-db = SS_BOTZ(DB_URI, DB_NAME)
