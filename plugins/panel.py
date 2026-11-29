@@ -777,7 +777,7 @@ async def _process_pending(client, message, entry):
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & filters.text & ~filters.command([
     "start", "help", "settings", "fsettings", "request", "profile", "cc",
-    "broadcast", "pbroadcast", "dbroadcast",
+    "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast", 
     "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
 ]))
 async def pending_input_handler(client: Bot, message: Message):
