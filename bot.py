@@ -9,7 +9,7 @@ import sys
 
 from config import (
     APP_ID, API_HASH, TG_BOT_WORKERS, OWNER_ID,
-    DB_URI, DB_NAME, LOGGER,
+    DB_URI, DB_NAME, LOGGER, BOTS,
 )
 from database.database import SS_BOTZ
 from database.db_premium import PremiumDB
@@ -49,6 +49,37 @@ class Bot(Client):
         self.request_log      = {}
         self.chat_data_cache  = {}
 
+        # ── Per-bot branding config (from BOTS list) ──────────────
+        cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
+        self._cfg = cfg
+
+    # ═════════════════════════════════════════════════════════════════
+    #  BRANDING ACCESSORS  (used everywhere instead of config.START_PIC)
+    # ═════════════════════════════════════════════════════════════════
+    @property
+    def start_pic(self):      return self._cfg.get("start_pic", "")
+    @property
+    def force_pic(self):      return self._cfg.get("force_pic", "")
+    @property
+    def shortener_pic(self):  return self._cfg.get("shortener_pic", "")
+    @property
+    def short_msg(self):      return self._cfg.get("short_msg", "")
+    @property
+    def non_short_msg(self):  return self._cfg.get("non_short_msg", "")
+    @property
+    def start_msg(self):      return self._cfg.get("start_msg", "")
+    @property
+    def force_msg(self):      return self._cfg.get("force_msg", "")
+    @property
+    def fallback_msg(self):   return self._cfg.get("fallback_msg", "")
+    @property
+    def about_txt(self):      return self._cfg.get("about_txt", "")
+    @property
+    def help_txt(self):       return self._cfg.get("help_txt", "")
+
+    # ═════════════════════════════════════════════════════════════════
+    #  LIFECYCLE
+    # ═════════════════════════════════════════════════════════════════
     async def start(self):
         await super().start()
         usr_bot_me = await self.get_me()
@@ -99,3 +130,4 @@ class Bot(Client):
     async def stop(self, *args):
         await super().stop()
         self.LOGGER(__name__).info(f"[{self.bot_id}] Bot stopped.")
+        
