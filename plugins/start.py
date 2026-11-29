@@ -395,20 +395,8 @@ async def cc_cmd(client: Bot, message: Message):
         "/gl1 — auto-upload one file\n"
         "/spoiler — reply to photo, resend as spoiler\n"
         "/hidespoiler — alias of /spoiler\n"
-        "/ban — ban user\n"
-        "/unban — unban user\n"
-        "/banlist — list banned users\n"
-        "/addchnl — add force-sub channel\n"
-        "/delchnl — remove force-sub channel\n"
-        "/listchnl — list force-sub channels\n"
-        "/fsub_mode — toggle force-sub mode\n"
-        "/add_admin — add admin\n"
-        "/deladmin — remove admin\n"
-        "/admins — list admins\n"
-        "/addpremium — grant premium\n"
-        "/remove_premium — revoke premium\n"
-        "/premium_users — list premium users\n"
-        "/count — count verifications</blockquote>"
+        "/fbroadcast — broadcast to all bots\n"
+        "/fdbroadcast &lt;secs&gt; — broadcast all bots with auto-delete\n"</blockquote>"
     )
     await message.reply(text)
 
