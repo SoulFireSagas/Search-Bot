@@ -47,8 +47,8 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             mention=query.from_user.mention, id=query.from_user.id,
         ), InlineKeyboardMarkup([
             [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
-             InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help'),
-             InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data='close')],
+             InlineKeyboardButton("ʜᴇʟᴘ", callback_data='help'),
+             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
         ]))
 
     if data == "about":
