@@ -19,6 +19,10 @@ from database.fsettings_helper import (
 )
 
 
+@Bot.on_message(filters.private & filters.command(["settings", "fsettings"]), group=-1)
+async def _dbg1(client: Bot, message: Message):
+    print(f"[dbg1] {client.bot_id} got {message.text}")
+
 # ═══════════════════════════════════════════════════════════════════════
 #  PENDING INPUT  (per-bot — stored on client.pending)
 # ═══════════════════════════════════════════════════════════════════════
