@@ -20,6 +20,28 @@ from helper_func import (
 )
 
 
+def _wait(e) -> int:
+    return int(getattr(e, "value", None) or getattr(e, "x", None) or 1)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PHOTO HELPER — upload a local image once, then reuse its file_id
+# ═══════════════════════════════════════════════════════════════════════
+async def send_photo_cached(client: Bot, message: Message, photo: str, **kw):
+    fid = client.photo_cache.get(photo, photo)
+    try:
+        sent = await message.reply_photo(photo=fid, **kw)
+    except Exception:
+        if fid != photo:                       # stale file_id → retry once
+            client.photo_cache.pop(photo, None)
+            sent = await message.reply_photo(photo=photo, **kw)
+        else:
+            raise
+    if photo not in client.photo_cache and getattr(sent, "photo", None):
+        client.photo_cache[photo] = sent.photo.file_id
+    return sent
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  START COMMAND
 # ═══════════════════════════════════════════════════════════════════════
@@ -28,8 +50,8 @@ async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
     is_premium = await client.prem.is_premium_user(user_id)
 
-    # banned?
-    if user_id in await client.db.get_ban_users():
+    # banned?  (single lookup, not the whole ban list)
+    if await client.db.ban_user_exist(user_id):
         return await message.reply_text(
             "<b>⛔️ You are Bᴀɴɴᴇᴅ from using this bot.</b>\n\n"
             "<i>Contact support if this is a mistake.</i>",
@@ -50,7 +72,7 @@ async def start_command(client: Bot, message: Message):
         vry_tut = cfg["tutorial"]
         vry_exp = await client.db.get_verify_expire()
 
-        if user_id == OWNER_ID or user_id in await client.db.get_all_admins():
+        if user_id == OWNER_ID or await client.db.admin_exist(user_id):
             verify = {"is_verified": True, "verify_token": None,
                       "verified_time": time.time(), "link": ""}
         else:
@@ -84,8 +106,8 @@ async def start_command(client: Bot, message: Message):
                         f"https://telegram.dog/{client.username}?start=verify_{token}",
                     )
                     prem_url = await client.db.get_premium_url()
-                    return await message.reply_photo(
-                        photo=client.shortener_pic,
+                    return await send_photo_cached(
+                        client, message, client.shortener_pic,
                         caption=(
                             f"<b>Your token has expired. Please refresh your token to continue.</b>\n\n"
                             f"<b>Token Timeout:</b> {get_exp_time(vry_exp)}\n\n"
@@ -175,7 +197,7 @@ async def start_command(client: Bot, message: Message):
                 await asyncio.sleep(0.5)
                 sent_msgs.append(snt)
             except FloodWait as e:
-                await asyncio.sleep(e.x)
+                await asyncio.sleep(_wait(e))
                 snt = await msg.copy(
                     chat_id=user_id, caption=caption,
                     parse_mode=ParseMode.HTML,
@@ -186,25 +208,18 @@ async def start_command(client: Bot, message: Message):
             except Exception:
                 pass
 
-        if file_auto_del > 0:
+        # Auto-delete is queued in Mongo and handled by the scheduler
+        # (no sleeping inside the handler, survives restarts/sleep).
+        if file_auto_del > 0 and sent_msgs:
             note = await message.reply(
                 f"<b>Tʜɪs Fɪʟᴇ ᴡɪʟʟ ʙᴇ Dᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
             )
-            await asyncio.sleep(file_auto_del)
-            for m in sent_msgs:
-                try:
-                    await m.delete()
-                except Exception:
-                    pass
-            try:
-                await note.delete()
-            except Exception:
-                pass
-            await message.reply("<b><i>Time is over Your files has been deleted. ✅</i></b>")
+            ids_to_delete = [m.id for m in sent_msgs] + [note.id]
+            await client.db.add_autodel(user_id, ids_to_delete, file_auto_del)
     else:
         # welcome screen
-        await message.reply_photo(
-            photo=client.start_pic,
+        await send_photo_cached(
+            client, message, client.start_pic,
             caption=client.start_msg.format(
                 first=message.from_user.first_name,
                 last=message.from_user.last_name,
@@ -234,8 +249,8 @@ async def short_url(client: Bot, message: Message, base64_string: str):
     tutorial = cfg["tutorial"]
     prem_url = await client.db.get_premium_url()
 
-    await message.reply_photo(
-        photo=client.shortener_pic,
+    await send_photo_cached(
+        client, message, client.shortener_pic,
         caption=client.short_msg,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ", url=short_link),
@@ -305,8 +320,8 @@ async def not_joined(client: Bot, message: Message):
         except IndexError:
             pass
 
-        await message.reply_photo(
-            photo=client.force_pic,
+        await send_photo_cached(
+            client, message, client.force_pic,
             caption=client.force_msg.format(
                 first=message.from_user.first_name,
                 last=message.from_user.last_name,

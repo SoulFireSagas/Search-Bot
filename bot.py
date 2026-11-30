@@ -40,21 +40,21 @@ class Bot(Client):
         self.channel_id = channel_id
         self.bot_id   = bot_id
 
-        # Per-bot DB instances
+        # Per-bot DB instances (they share ONE Mongo client)
         self.db   = SS_BOTZ(DB_URI, DB_NAME, bot_id)
         self.prem = PremiumDB(DB_URI, DB_NAME, bot_id)
 
-        # Per-bot in-memory state (used by panel/start/helper_func)
+        # Per-bot in-memory state
         self.pending          = {}
         self.request_log      = {}
         self.chat_data_cache  = {}
+        self.photo_cache      = {}   # local path/url -> Telegram file_id
 
-        # ── Per-bot branding config (from BOTS list) ──────────────
         cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
         self._cfg = cfg
 
     # ═════════════════════════════════════════════════════════════════
-    #  BRANDING ACCESSORS  (used everywhere instead of config.START_PIC)
+    #  BRANDING ACCESSORS
     # ═════════════════════════════════════════════════════════════════
     @property
     def start_pic(self):      return self._cfg.get("start_pic", "")
@@ -103,20 +103,12 @@ class Bot(Client):
         self.set_parse_mode(ParseMode.HTML)
         self.username = usr_bot_me.username
 
+        await self.db.ensure_indexes()
+
         self.LOGGER(__name__).info(
             f"[{self.bot_id}] Bot @{self.username} running. "
             f"DB channel: {self.channel_id}"
         )
-        self.LOGGER(__name__).info(f"""       
-
-
- _______ ______   ___  ___ _____ ______ 
-/   ___//  ___/  | _ )/ _ \_   _/ _   /
-\____ \\____ \   | _ \ (_) || |   / /__
-/_____//_____/   |___/\___/ |_|  /_____|
-                                                         
- 
-                                          """)
 
         try:
             await self.send_message(
@@ -130,4 +122,3 @@ class Bot(Client):
     async def stop(self, *args):
         await super().stop()
         self.LOGGER(__name__).info(f"[{self.bot_id}] Bot stopped.")
-        

@@ -1,8 +1,8 @@
 # database/db_premium.py
-import motor.motor_asyncio
-from config import DB_URI, DB_NAME
 from pytz import timezone
 from datetime import datetime, timedelta
+
+from database.mongo import get_client
 
 IST = timezone("Asia/Kolkata")
 
@@ -13,16 +13,13 @@ IST = timezone("Asia/Kolkata")
 class PremiumDB:
 
     def __init__(self, DB_URI, DB_NAME, bot_id: str):
-        self.dbclient = motor.motor_asyncio.AsyncIOMotorClient(DB_URI)
+        self.dbclient = get_client()          # shared client
         self.database = self.dbclient[DB_NAME]
         self.bot_id = bot_id
         self.collection = self.database[f'premium-users_{bot_id}']
 
-    # ═════════════════════════════════════════════════════════════════
-    #  BASIC HELPERS
-    # ═════════════════════════════════════════════════════════════════
     async def is_premium_user(self, user_id):
-        user = await self.collection.find_one({"user_id": user_id})
+        user = await self.collection.find_one({"user_id": user_id}, {"_id": 1})
         return user is not None
 
     async def remove_premium(self, user_id):
@@ -31,16 +28,10 @@ class PremiumDB:
     async def count_premium_users(self) -> int:
         return await self.collection.count_documents({})
 
-    # ═════════════════════════════════════════════════════════════════
-    #  EXPIRY CLEANUP  (bulk delete, no full scan)
-    # ═════════════════════════════════════════════════════════════════
     async def remove_expired_users(self):
         now_iso = datetime.now(IST).isoformat()
         await self.collection.delete_many({"expiration_timestamp": {"$lte": now_iso}})
 
-    # ═════════════════════════════════════════════════════════════════
-    #  LIST  (used by "View List" in premium panel — full details)
-    # ═════════════════════════════════════════════════════════════════
     async def list_premium_users(self):
         premium_users = self.collection.find({})
         premium_user_list = []
@@ -67,9 +58,6 @@ class PremiumDB:
 
         return premium_user_list
 
-    # ═════════════════════════════════════════════════════════════════
-    #  ADD PREMIUM
-    # ═════════════════════════════════════════════════════════════════
     async def add_premium(self, user_id, time_value, time_unit):
         time_unit = time_unit.lower()
         now = datetime.now(IST)
@@ -98,19 +86,14 @@ class PremiumDB:
             upsert=True
         )
 
-        formatted_expiration = expiration_time.strftime('%Y-%m-%d %H:%M:%S %p IST')
-        return formatted_expiration
+        return expiration_time.strftime('%Y-%m-%d %H:%M:%S %p IST')
 
-    # ═════════════════════════════════════════════════════════════════
-    #  CHECK PLAN  (with early-warning notifications)
-    # ═════════════════════════════════════════════════════════════════
     async def check_user_plan(self, user_id):
         user = await self.collection.find_one({"user_id": user_id})
         if not user:
             return "No active plan."
 
-        expiration_timestamp = user["expiration_timestamp"]
-        expiration_time = datetime.fromisoformat(expiration_timestamp).astimezone(IST)
+        expiration_time = datetime.fromisoformat(user["expiration_timestamp"]).astimezone(IST)
         remaining_time = expiration_time - datetime.now(IST)
         total_seconds = int(remaining_time.total_seconds())
 

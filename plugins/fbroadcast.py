@@ -2,67 +2,14 @@
 import asyncio
 from pyrogram import filters
 from pyrogram.types import Message
-from pyrogram.errors import FloodWait, UserIsBlocked, InputUserDeactivated
 
 from bot import Bot
-from config import OWNER_ID, LOGGER
+from config import OWNER_ID, ADMIN_CHANNEL, LOGGER
 from helper_func import admin
+from broadcast_core import run_broadcast, spawn
 
 
 REPLY_ERROR = "<code>Reply to a message to broadcast it to all bots.</code>"
-
-
-async def _broadcast_one(client, users, broadcast_msg, auto_delete=None):
-    """Broadcast to one bot's users. Returns counts (no per-user log)."""
-    total = successful = blocked = deleted = failed = 0
-
-    for chat_id in users:
-        try:
-            sent = await broadcast_msg.copy(chat_id)
-            if auto_delete:
-                await asyncio.sleep(auto_delete)
-                try:
-                    await sent.delete()
-                except Exception:
-                    pass
-            successful += 1
-        except FloodWait as e:
-            await asyncio.sleep(e.x)
-            try:
-                sent = await broadcast_msg.copy(chat_id)
-                if auto_delete:
-                    await asyncio.sleep(auto_delete)
-                    try:
-                        await sent.delete()
-                    except Exception:
-                        pass
-                successful += 1
-            except Exception:
-                failed += 1
-        except UserIsBlocked:
-            try:
-                await client.db.del_user(chat_id)
-            except Exception:
-                pass
-            blocked += 1
-        except InputUserDeactivated:
-            try:
-                await client.db.del_user(chat_id)
-            except Exception:
-                pass
-            deleted += 1
-        except Exception:
-            failed += 1
-        total += 1
-
-    return {
-        "bot_id": client.bot_id,
-        "total": total,
-        "successful": successful,
-        "blocked": blocked,
-        "deleted": deleted,
-        "failed": failed,
-    }
 
 
 def _format_summary(results, auto_delete=None):
@@ -99,61 +46,81 @@ def _format_summary(results, auto_delete=None):
 
 
 async def _run_fbroadcast(client, message, broadcast_msg, auto_delete=None):
-    """Loop over ALL running bots, broadcast, send summary."""
-    all_clients = client._all_clients  # set by main.py after start
+    """
+    A Message object is bound to the bot that received it, so it can only
+    reach users of THAT bot. To reach every bot's users, the message is
+    staged once in ADMIN_CHANNEL and each bot copies it from there.
+    (All bots must be members/admins of ADMIN_CHANNEL.)
+    """
+    all_clients = client._all_clients
+
+    try:
+        staged = await broadcast_msg.copy(ADMIN_CHANNEL, disable_notification=True)
+    except Exception as e:
+        return await message.reply(
+            "❌ Could not stage the message in ADMIN_CHANNEL.\n"
+            "Make sure every bot is admin there.\n"
+            f"<code>{e}</code>"
+        )
 
     pls_wait = await message.reply(
         f"<i>🌐 Fʙʀᴏᴀᴅᴄᴀsᴛ ᴘʀᴏᴄᴇꜱꜱɪɴɢ "
         f"({len(all_clients)} bot(s))...</i>"
     )
 
-    results = []
-    for b in all_clients:
+    async def one_bot(b):
+        empty = {"bot_id": b.bot_id, "total": 0, "successful": 0,
+                 "blocked": 0, "deleted": 0, "failed": 0}
         try:
             users = await b.db.full_userbase()
         except Exception as e:
-            results.append({
-                "bot_id": b.bot_id, "total": 0, "successful": 0,
-                "blocked": 0, "deleted": 0, "failed": 0,
-            })
-            continue
+            LOGGER(__name__).warning(f"[fbroadcast] {b.bot_id} userbase: {e}")
+            return empty
 
-        res = await _broadcast_one(b, users, broadcast_msg, auto_delete)
-        results.append(res)
+        async def send(chat_id):
+            return await b.copy_message(
+                chat_id=chat_id,
+                from_chat_id=ADMIN_CHANNEL,
+                message_id=staged.id,
+            )
 
-    # single log line per bot — no per-user spam
-    for r in results:
-        LOGGER(__name__).info(
-            f"[fbroadcast] {r['bot_id']}: "
-            f"{r['successful']} ok, {r['blocked']} blocked, "
-            f"{r['deleted']} deleted, {r['failed']} failed"
-        )
+        res = await run_broadcast(b, users, send, auto_delete)
+        res["bot_id"] = b.bot_id
+        return res
 
-    await pls_wait.edit(_format_summary(results, auto_delete))
+    async def job():
+        results = await asyncio.gather(*[one_bot(b) for b in all_clients])
+        for r in results:
+            LOGGER(__name__).info(
+                f"[fbroadcast] {r['bot_id']}: "
+                f"{r['successful']} ok, {r['blocked']} blocked, "
+                f"{r['deleted']} deleted, {r['failed']} failed"
+            )
+        await pls_wait.edit(_format_summary(results, auto_delete))
+        # keep the staged copy until auto-delete is over, then remove it
+        if auto_delete:
+            await asyncio.sleep(auto_delete + 30)
+        try:
+            await staged.delete()
+        except Exception:
+            pass
+
+    spawn(job())
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /fbroadcast  —  broadcast to ALL bots' users
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & filters.command('fbroadcast') & admin)
 async def fbroadcast(client: Bot, message: Message):
     if message.from_user.id != OWNER_ID:
         return await message.reply("⛔ Owner only.")
-
     if not message.reply_to_message:
         return await message.reply(REPLY_ERROR)
-
     await _run_fbroadcast(client, message, message.reply_to_message)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /fdbroadcast  —  broadcast to ALL bots' users with auto-delete
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & filters.command('fdbroadcast') & admin)
 async def fdbroadcast(client: Bot, message: Message):
     if message.from_user.id != OWNER_ID:
         return await message.reply("⛔ Owner only.")
-
     if not message.reply_to_message:
         return await message.reply(REPLY_ERROR)
 
