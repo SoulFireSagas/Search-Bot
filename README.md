@@ -1,163 +1,276 @@
-━━━━━━━━━━━━━━━━━━━━
+# Multi-Bot File Store
 
-<h2 align="center">
-    ──「 ғɪʟᴇ sᴛᴏʀᴇ ᴘʀᴏ 」──
-</h2>
+A Telegram file-sharing bot that runs **several bots from one process**. Each bot has its own database channel, users, settings, branding and premium list, but they all share one deployment, one web server and one MongoDB connection. It is built with Pyrogram (pyrofork), MongoDB (motor) and aiohttp.
 
-<p align="center">
-  <img src="https://graph.org/file/8581e33195ed8183a3253.jpg">
-</p>
+> **Never commit real tokens or passwords.** All secrets go in environment variables (see [Configuration](#configuration)).
 
+---
 
-![Typing SVG](https://readme-typing-svg.herokuapp.com/?lines=FILE+SHARING+!;CREATED+BY+CODEFLIX+DEVELOPER!;A+ADVANCE+BOT+WITH+COOL+FEATURE!)
-</p>
+## Features
 
- ━━━━━━━━━━━━━━━━━
+**For users**
+- Open shared files from a link: `/start <code>`
+- Force-subscribe to one or more channels, with an optional join-request mode
+- Optional shortener or token verification for non-premium users
+- Premium plan: skips ads and verification, can use `/request`
+- Delivered files can be auto-deleted after a timer
 
+**For admins**
+- `/settings` panel per bot: admins, force-sub, caption, channel button, shortener, verification, auto-delete, bans, premium, stats, protect content
+- `/fsettings` global panel (owner only): admins, bans and premium applied to every bot at once
+- Link generation for single files, ranges and custom batches
+- Broadcasts: normal, auto-delete, pinned, and across all bots
+- Bot stats and per-bot branding (start picture, messages, about, help)
 
+**Built for small hosts**
+- One shared MongoDB client for all bots
+- Settings, admin and force-sub data cached in memory for 30 seconds (cleared on every write)
+- Start, force-sub and shortener pictures upload once, then reuse the Telegram `file_id`
+- Auto-delete timers stored in MongoDB, so they survive restarts and sleeping
+- Broadcasts run in the background with a few parallel senders and FloodWait handling
 
-<details><summary><b>📌 ғᴇᴀᴛᴜʀᴇs:</b></summary>
+---
 
-<b>🚀 Key Features:</b>
+## Commands
 
-• <b>Batch & Custom Batch Links:</b> Create links for one or multiple posts easily using <code>/batch</code> & <code>/custom_batch</code>  
-• <b>Link Generator:</b> Instantly generate direct links with <code>/genlink</code>  
-• <b>Broadcast Tools:</b> Send messages or media to all users using <code>/broadcast</code>, <code>/dbroadcast</code>, or <code>/pbroadcast</code>  
-• <b>Auto File Deletion:</b> Control auto-delete with <code>/dlt_time</code> & <code>/check_dlt_time</code>  
-• <b>User Management:</b> Ban/unban users and view banlist via <code>/ban</code>, <code>/unban</code>, and <code>/banlist</code>  
-• <b>Multi Force Subscription:</b> Add, delete, and manage multiple Force Sub channels with <code>/addchnl</code>, <code>/delchnl</code>, <code>/listchnl</code>  
-• <b>Admin Control:</b> Add or remove admins with <code>/add_admin</code>, <code>/deladmin</code>, and view list via <code>/admins</code>  
-• <b>Premium System:</b> Manage premium users using <code>/addpremium</code>, <code>/remove_premium</code>, <code>/premium_users</code>, <code>/myplan</code>  
-• <b>Bot Analytics:</b> Get stats and uptime via <code>/stats</code>, user info with <code>/users</code>, and database count via <code>/count</code>  
-• <b>Deployment Ready:</b> Easily deploy on <b>Heroku</b> or <b>Koyeb</b> in minutes  
-• <b>Token Verification:</b> Enable or disable optional secure access  
+**Users**
+| Command | What it does |
+|---|---|
+| `/start` | Start the bot, or open a file link |
+| `/help` | Help text |
+| `/profile` | Premium status and plan |
+| `/request <name>` | Request content (premium only, 3 per hour) |
 
-<b>✨ More features & enhancements coming soon...</b>
-</details>
+**Admins** (owner and admins of that bot)
+| Command | What it does |
+|---|---|
+| `/settings` | Per-bot settings panel |
+| `/cc` | Full command list |
+| `/batch` | One link for a range of DB-channel posts |
+| `/genlink` | One link for a single DB-channel post |
+| `/custom_batch` | Collect several messages, then press STOP for one link |
+| `/gl` | Upload several files for 60 seconds, one link each, `/done` to finish |
+| `/gl1` | Upload one file, get its link |
+| `/broadcast` | Send a replied message to all users of this bot |
+| `/dbroadcast <secs>` | Same, with auto-delete after the given seconds |
+| `/pbroadcast` | Broadcast and pin |
+| `/spoiler`, `/hidespoiler` | Resend a replied photo as a spoiler |
 
+**Owner only**
+| Command | What it does |
+|---|---|
+| `/fsettings` | Global admins, bans and premium for all bots |
+| `/fbroadcast` | Broadcast to the users of every bot |
+| `/fdbroadcast <secs>` | Same, with auto-delete |
 
-<details><summary><b> - ᴠᴀʀɪᴀʙʟᴇs :</b></summary>
-  
-## ᴠᴀʀɪᴀʙʟᴇs
-* `API_HASH` Your API Hash from my.telegram.org
-* `APP_ID` Your API ID from my.telegram.org
-* `TG_BOT_TOKEN` Your bot token from @BotFather
-* `OWNER_ID` Must enter Your Telegram Id
-* `CHANNEL_ID` Your Channel ID eg:- -100xxxxxxxx
-* `DATABASE_URL` Your mongo db url
-* `DATABASE_NAME` Your mongo db session name
-* `ADMINS` Optional: A space separated list of user_ids of Admins, they can only create links
-* `START_MESSAGE` Optional: start message of bot, use HTML and <a href='https://github.com/codeflix-bots/filestore/blob/master/README.md#start_message'>fillings</a>
-* `PROTECT_CONTENT` Optional: True if you need to prevent files from forwarding
+---
 
-### Token Variables
-
-* `SHORTLINK_URL` = Your shortner Url ( ex. "inshorturl.com")
-* `SHORTLINK_API` = Your shortner API (ex. "PUIAQBIFrydvLhIzAOeGV8yZppu")
-</details>
-
-## 𝐶𝑜𝑚𝑚𝑎𝑛𝑑𝑠
+## Project layout
 
 ```
-/start - start the bot or get posts
-/batch - create link for more than one posts
-/genlink - create link for one post
-/users - view bot statistics
-/broadcast - broadcast any messages to bot users
-/dbroadcast - broadcast any messages with auto delete.
-/stats - checking your bot uptime
-/start - start the bot or get posts  
-/batch - create link for more than one posts  
-/custom_batch - create custom batch from channel/group  
-/genlink - create link for one post  
-/users - view bot statistics  
-/broadcast - broadcast any messages to bot users  
-/dbroadcast - broadcast any messages with auto delete  
-/stats - check your bot uptime  
-/dlt_time - set auto delete time for files  
-/check_dlt_time - check current delete time setting  
-/ban - ban a user from using the bot  
-/unban - unban a previously banned user  
-/banlist - get list of banned users  
-/addchnl - add a channel for force subscription  
-/delchnl - remove a force subscribe channel  
-/listchnl - view all added force subscribe channels  
-/fsub_mode - toggle force subscribe on or off  
-/pbroadcast - pin a broadcast to all user's chat 
-/add_admin - add a new admin  
-/deladmin - remove an admin  
-/admins - list all current admins  
-/addpremium - grant premium access to a user  
-/premium_users - list all premium users  
-/remove_premium - revoke premium from a user  
-/myplan - check your premium status  
-/count - count shortner clicks  
+main.py                 entry point: starts all bots, scheduler, web server
+bot.py                  Bot class (per-bot DB, branding, state)
+config.py               BOTS list and shared settings (reads environment variables)
+helper_func.py          filters, encode/decode, force-sub checks, flood control
+broadcast_core.py       shared broadcast engine
+plugins/
+  start.py              /start, /help, /profile, /request, /cc, fallbacks
+  panel.py              /settings and /fsettings panels
+  cbb.py                callback buttons for the panels
+  link_generator.py     /batch /genlink /custom_batch /gl /gl1
+  broadcast.py          /broadcast /dbroadcast /pbroadcast
+  fbroadcast.py         /fbroadcast /fdbroadcast
+  request_fsub.py       join-request tracking for force-sub
+  spoiler_img.py        /spoiler
+database/
+  mongo.py              shared MongoDB client
+  database.py           per-bot data, settings cache, auto-delete queue
+  db_premium.py         premium users
+  fsettings_helper.py   global (all-bots) helpers
+web/                    small aiohttp server for health checks
+img/                    default pictures
+Procfile  Dockerfile  requirements.txt
 ```
 
-<img src="https://user-images.githubusercontent.com/73097560/115834477-dbab4500-a447-11eb-908a-139a6edaec5c.gif">
+---
 
-<h3>「 ᴏᴛʜᴇʀ ʙʀᴀɴᴄʜᴇs 」
-</h3>
+## Requirements
 
-- <b>[ᴛᴏᴋᴇɴ](https://github.com/Codeflix-Bots/FileStore/tree/token)  ➻  [ᴡɪᴛʜᴏᴜᴛ sʜᴏʀᴛɴᴇʀ](https://github.com/Codeflix-Bots/FileStore/tree/Master) </b>
+1. **Telegram:** `APP_ID` and `API_HASH` from <https://my.telegram.org>
+2. **One bot token per bot** from [@BotFather](https://t.me/BotFather)
+3. **One private channel per bot** (the DB channel). Add the bot as admin with permission to post and delete.
+4. **An admin channel** used for premium requests and for `/fbroadcast`. **Every bot must be a member or admin there.**
+5. **MongoDB:** a free MongoDB Atlas cluster works. In Atlas, open Network Access and allow `0.0.0.0/0`, because free hosts change IP addresses.
+6. **Python 3.10+** if you run it yourself.
 
-<img src="https://user-images.githubusercontent.com/73097560/115834477-dbab4500-a447-11eb-908a-139a6edaec5c.gif">
+---
 
+## Configuration
 
-<details>
-<summary><h3>
-- <b> ᴅᴇᴘʟᴏʏᴍᴇɴᴛ ᴍᴇᴛʜᴏᴅs </b>
-</h3></summary>
-<h3 align="center">
-    ─「 ᴅᴇᴩʟᴏʏ ᴏɴ ʜᴇʀᴏᴋᴜ 」─
-</h3>
+Everything is read from environment variables in `config.py`.
 
-<p align="center"><a href="https://heroku.com/deploy?template=https://github.com/Codeflix-Bots/FileStore">
-  <img src="https://www.herokucdn.com/deploy/button.svg" alt="Deploy On Heroku">
-</a></p>
-<h3 align="center">
-    ─「 ᴅᴇᴩʟᴏʏ ᴏɴ ᴋᴏʏᴇʙ 」─
-</h3>
-<p align="center"><a href="https://app.koyeb.com/deploy?type=git&repository=github.com/Codeflix-Bots/FileStore&branch=master&name=master">
-  <img src="https://www.koyeb.com/static/images/deploy/button.svg" alt="Deploy On Koyeb">
-</a></p>
-<h3 align="center">
-    ─「 ᴅᴇᴩʟᴏʏ ᴏɴ ʀᴀɪʟᴡᴀʏ 」─
-</h3>
-<p align="center"><a href="https://railway.app/deploy?template=https://github.com/Codeflix-Bots/FileStore">
-     <img height="45px" src="https://railway.app/button.svg">
-</a></p>
-<h3 align="center">
-    ─「 ᴅᴇᴩʟᴏʏ ᴏɴ ʀᴇɴᴅᴇʀ 」─
-</h3>
-<p align="center"><a href="https://render.com/deploy?repo=https://github.com/Codeflix-Bots/FileStore">
-<img src="https://render.com/images/deploy-to-render-button.svg" alt="Deploy to Render">
-</a></p>
-<h3 align="center">
-    ─「 ᴅᴇᴩʟᴏʏ ᴏɴ ᴠᴘs 」─
-</h3>
-<p>
-<pre>
-git clone https://github.com/Codeflix-Bots/FileStore
-# Install Packages
-pip3 install -U -r requirements.txt
-Edit info.py with variables as given below then run bot
-python3 bot.py
-</pre>
-</p>
-</details>
+**Shared (all bots)**
 
-<h3>「 ᴄʀᴇᴅɪᴛs 」
-</h3>
+| Variable | Meaning |
+|---|---|
+| `APP_ID`, `API_HASH` | Telegram API credentials |
+| `OWNER_ID` | Your Telegram user ID |
+| `OWNER` | Owner username without `@` (shown in some messages) |
+| `ADMIN_CHANNEL` | Channel ID for requests and `/fbroadcast` staging |
+| `DATABASE_URL` | MongoDB connection string |
+| `DATABASE_NAME` | Database name |
+| `BAN_SUPPORT` | Support link shown to banned users |
+| `TG_BOT_WORKERS` | Concurrent handlers **per bot**. Use 32-48 for 2 bots, about 32 for 5 bots |
+| `PORT` | Web server port (set by Render automatically; set it to match Koyeb's exposed port) |
+| `PING_URL` | Optional. Your public app URL. The app pings it every 4 minutes to avoid scale-to-zero |
 
-- <b>[ᴄᴏᴅᴇғʟɪx ʙᴏᴛs](https://t.me/codeflix_bots)  ➻  [ᴜᴘᴅᴀᴛᴇs](https://t.me/codeflix_bots) </b>
-- <b>[ʏᴀᴛᴏ](https://github.com/sewxiy)  ➻  [sᴏᴍᴇᴛʜɪɴɢ](https://t.me/cosmic_freak) </b>
-- <b>[ʀᴏʜɪᴛ](https://github.com/rohit3607)  ➻  [sᴏᴍᴇᴛʜɪɴɢ](https://t.me/FILE_SHARINGBOTS/17) </b>
- 
-<b>ᴀɴᴅ ᴀʟʟ [ᴛʜᴇ ᴄᴏɴᴛʀɪʙᴜᴛᴏʀs](https://telegram.me/codeflix-bots) ᴡʜᴏ ʜᴇʟᴩᴇᴅ ɪɴ ᴍᴀᴋɪɴɢ file store ʙᴏᴛ ᴜsᴇꜰᴜʟ & ᴩᴏᴡᴇʀꜰᴜʟ 🖤 </b>
+**Per bot** (replace `N` with 1, 2, 3...)
 
-## 📌  𝑵𝒐𝒕𝒆
+| Variable | Meaning |
+|---|---|
+| `TG_BOT_TOKEN_N` | Bot token |
+| `CHANNEL_ID_N` | DB channel ID (starts with `-100`) |
+| `START_PIC_N`, `FORCE_PIC_N`, `SHORTENER_PIC_N` | Pictures (path in `img/` or a URL) |
+| `START_MSG_N`, `FORCE_MSG_N`, `FALLBACK_MSG_N` | Messages (HTML allowed) |
+| `SHORT_MSG_N`, `NON_SHORT_MSG_N` | Shortener messages |
+| `ABOUT_TXT_N`, `HELP_TXT_N` | About and help texts |
 
-ᴊᴜꜱᴛ ꜰᴏʀᴋ ᴛʜᴇ ʀᴇᴘᴏ ᴀɴᴅ ᴇᴅɪᴛ ᴀꜱ ᴘᴇʀ ʏᴏᴜʀ ɴᴇᴇᴅꜱ.
+`START_MSG_N` and `FORCE_MSG_N` accept `{first}`, `{last}`, `{username}`, `{mention}`, `{id}`.
 
-<img src="https://user-images.githubusercontent.com/73097560/115834477-dbab4500-a447-11eb-908a-139a6edaec5c.gif">
+**Adding another bot:** copy one block in the `BOTS` list in `config.py`, change `bot_id` to `bot3` and the environment variable suffix to `_3`, then set `TG_BOT_TOKEN_3` and `CHANNEL_ID_3`. A bot without a token or channel ID is skipped.
+
+**Local `.env` (optional, never commit it)**
+```
+APP_ID=...
+API_HASH=...
+OWNER_ID=...
+ADMIN_CHANNEL=-100...
+DATABASE_URL=mongodb+srv://...
+DATABASE_NAME=mybots
+TG_BOT_TOKEN_1=...
+CHANNEL_ID_1=-100...
+TG_BOT_TOKEN_2=...
+CHANNEL_ID_2=-100...
+```
+
+Add this to `.gitignore`:
+```
+.env
+*.session
+*.session-journal
+*.txt
+```
+
+---
+
+## Deployment
+
+All three options run `python3 main.py`. The app also starts a small web server on `PORT` so that hosts can run health checks.
+
+### Option 1: Koyeb (free web service)
+
+Koyeb's free instance has about 512 MB RAM and 0.1 vCPU, and it scales to zero after an hour without web traffic. Check the current free-plan terms on Koyeb's site.
+
+1. Push this repo to GitHub (without secrets).
+2. In Koyeb, create a **Web Service** from the GitHub repo and choose the **Dockerfile** builder.
+3. Add the environment variables above. Use the **Secret** type for tokens, the API hash and the database URL.
+4. Expose the port that matches your `PORT` variable (Koyeb's default is 8000, so set `PORT=8000`).
+5. Deploy. After a minute the logs should show `✅ N bot(s) running`.
+6. Keep the service awake: set `PING_URL` to your public Koyeb URL, and also add a free [UptimeRobot](https://uptimerobot.com) HTTP monitor on that URL every 5 minutes.
+
+### Option 2: Render (free web service)
+
+Render's free web service has 512 MB RAM and a small CPU share, and it suspends after about 15 minutes without web traffic.
+
+1. Push this repo to GitHub (without secrets).
+2. In Render, choose **New, then Web Service**, select the repo, **Language: Docker**, **Instance type: Free**.
+3. Add the environment variables above. Render sets `PORT` itself, so don't add it.
+4. Deploy and check the logs.
+5. Add an UptimeRobot monitor on your `onrender.com` URL (every 5 minutes), and set `PING_URL` to the same URL. Without this the bots stop responding when the service sleeps.
+
+Note: on both free hosts the disk is temporary. The bots keep all data in MongoDB, so nothing important is lost on restart.
+
+### Option 3: VPS (Ubuntu or Debian)
+
+A VPS has no sleep problem, so no pinger is needed.
+
+**Docker**
+```bash
+sudo apt update && sudo apt install -y docker.io git
+git clone <your-repo-url> filestore && cd filestore
+nano .env        # fill in your variables (see Configuration)
+sudo docker build -t filestore .
+sudo docker run -d --name filestore --restart unless-stopped --env-file .env -p 8080:8080 filestore
+sudo docker logs -f filestore
+```
+
+**Without Docker (systemd)**
+```bash
+sudo apt update && sudo apt install -y python3 python3-venv git
+git clone <your-repo-url> filestore && cd filestore
+python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
+```
+Create `/etc/systemd/system/filestore.service`:
+```
+[Unit]
+Description=Multi-Bot File Store
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/YOUR_USER/filestore
+EnvironmentFile=/home/YOUR_USER/filestore/.env
+ExecStart=/home/YOUR_USER/filestore/venv/bin/python main.py
+Restart=always
+User=YOUR_USER
+
+[Install]
+WantedBy=multi-user.target
+```
+Then:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now filestore
+sudo journalctl -u filestore -f
+```
+
+---
+
+## Using it
+
+1. Send `/start` to each bot to check it responds.
+2. Send `/settings` to set the caption, force-sub channels, auto-delete and so on.
+3. Upload files to the DB channel, then use `/genlink` or `/batch` for share links. Or use `/gl` to upload and get links in one step.
+4. Share the link. Users open it, join the required channels, and receive the files.
+
+**Tips**
+- Test `/broadcast` with a short text first. For `/fbroadcast`, make sure every bot can access `ADMIN_CHANNEL`.
+- Don't run two broadcasts on the same bot at the same time.
+- After a redeploy on a free host, give the old instance a few minutes to stop. Two instances with the same token split the updates.
+
+---
+
+## Troubleshooting
+
+| Problem | Likely cause |
+|---|---|
+| A bot is skipped at startup | Missing `TG_BOT_TOKEN_N` or `CHANNEL_ID_N` |
+| "Make sure bot is admin in DB channel" and exit | The bot isn't an admin in the DB channel, or the channel ID is wrong |
+| Bots stop answering after some time on a free host | The service scaled to zero. Set up the keep-alive ping |
+| Commands ignored right after a redeploy | The old instance is still running. Wait a few minutes |
+| Database errors or timeouts | Atlas Network Access doesn't allow the host, or the cluster is paused |
+| `/fbroadcast` says it can't stage the message | A bot isn't a member or admin of `ADMIN_CHANNEL` |
+| Slow replies | Atlas cluster far from the host region, too few or too many workers |
+
+---
+
+## Security
+
+- Keep every token, hash and database URL in environment variables only.
+- If a secret was ever committed, revoke it: `/revoke` in BotFather for tokens, and change the Atlas database user password.
+- Use a database user with access to this database only.
+
+---
+
+## Credits
+
+Based on the open-source CodeFlix file-store bot, extended into a multi-bot setup.
