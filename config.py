@@ -149,7 +149,7 @@ logging.basicConfig(
 )
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 logging.getLogger("apscheduler").setLevel(logging.WARNING)
-
+#logging.getLogger("aiohttp.access").setLevel(logging.WARNING) # it was to stop pings like UptimeRobot in logs.
 
 def LOGGER(name: str) -> logging.Logger:
     return logging.getLogger(name)
