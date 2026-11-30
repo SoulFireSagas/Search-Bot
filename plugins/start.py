@@ -229,8 +229,8 @@ async def start_command(client: Bot, message: Message):
             ),
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
-                 InlineKeyboardButton("ʜᴇʟᴘ •", callback_data='help'),
-                 InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data='close')],
+                 InlineKeyboardButton("ʜᴇʟᴘ", callback_data='help'),
+                 InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
             ]),
             message_effect_id=5104841245755180586,
         )
