@@ -139,6 +139,7 @@ async def build_main_panel(client):
 
 @Bot.on_message(filters.command("settings") & filters.private & admin)
 async def settings_cmd(client: Bot, message: Message):
+    print(f"[dbg2] {client.bot_id} handler reached")
     text, kb = await build_main_panel(client)
     await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
@@ -527,6 +528,7 @@ async def _fs_premium_panel(client):
 
 @Bot.on_message(filters.command("fsettings") & filters.private)
 async def fsettings_cmd(client: Bot, message: Message):
+    print(f"[dbg2] {client.bot_id} handler reached")
     if message.from_user.id != OWNER_ID:
         return await message.reply("⛔ Owner only.")
     text, kb = await _fs_main_panel(client)
