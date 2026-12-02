@@ -3,9 +3,10 @@ import time
 import logging
 
 from database.mongo import get_client
-from config import DB_URI, DB_NAME
-
-logging.basicConfig(level=logging.INFO)
+from config import (
+    DB_URI, DB_NAME, _DEFAULTS, MEDIA_KEYS, TEXT_KEYS,
+    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
+)
 
 # ═══════════════════════════════════════════════════════════════════════
 #  DEFAULTS
@@ -95,6 +96,80 @@ class SS_BOTZ:
             {"_id": "bot_settings"}, {"$set": patch}, upsert=True,
         )
         self._invalidate()
+
+    # ═════════════════════════════════════════════════════════════════
+    #  PER-BOT BYPASS TIMINGS (token_ttl & min_seconds)
+    # ═════════════════════════════════════════════════════════════════
+    async def get_bypass_cfg(self) -> dict:
+        doc = await self._get_settings()
+        bp = doc.get("bypass", {})
+        return {
+            "token_ttl": int(bp.get("token_ttl", SHORT_TOKEN_TTL)),
+            "min_seconds": int(bp.get("min_seconds", MIN_TOKEN_SECONDS)),
+        }
+
+    async def set_bypass_ttl(self, seconds: int):
+        await self._set_settings({"bypass.token_ttl": int(seconds)})
+
+    async def set_bypass_min_seconds(self, seconds: int):
+        await self._set_settings({"bypass.min_seconds": int(seconds)})
+
+    # ═════════════════════════════════════════════════════════════════
+    #  PER-BOT MEDIA & TEXTS (mode: "default" | "custom" | "none")
+    # ═════════════════════════════════════════════════════════════════
+    async def get_media_entry(self, key: str, fallback_default: str = None) -> dict:
+        if key not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {key}")
+        default_val = fallback_default if fallback_default is not None else _DEFAULTS.get(key, "")
+        doc = await self._get_settings()
+        entry = doc.get("media", {}).get(key)
+        if not isinstance(entry, dict):
+            return {"mode": "default", "value": default_val}
+        mode = entry.get("mode", "default")
+        if mode == "none":
+            return {"mode": "none", "value": None}
+        if mode == "custom" and entry.get("value"):
+            return {"mode": "custom", "value": entry["value"]}
+        return {"mode": "default", "value": default_val}
+
+    async def set_media_custom(self, key: str, value: str):
+        if key not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {key}")
+        await self._set_settings({f"media.{key}": {"mode": "custom", "value": value}})
+
+    async def set_media_default(self, key: str, default_val: str = None):
+        if key not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {key}")
+        val = default_val if default_val is not None else _DEFAULTS.get(key, "")
+        await self._set_settings({f"media.{key}": {"mode": "default", "value": val}})
+
+    async def set_media_none(self, key: str):
+        if key not in MEDIA_KEYS:
+            raise ValueError(f"Unknown media key: {key}")
+        await self._set_settings({f"media.{key}": {"mode": "none", "value": None}})
+
+    async def get_text_entry(self, key: str, fallback_default: str = None) -> dict:
+        if key not in TEXT_KEYS:
+            raise ValueError(f"Unknown text key: {key}")
+        default_val = fallback_default if fallback_default is not None else _DEFAULTS.get(key, "")
+        doc = await self._get_settings()
+        entry = doc.get("texts", {}).get(key)
+        if not isinstance(entry, dict):
+            return {"mode": "default", "value": default_val}
+        mode = entry.get("mode", "default")
+        if mode == "custom" and entry.get("value") is not None:
+            return {"mode": "custom", "value": entry["value"]}
+        return {"mode": "default", "value": default_val}
+
+    async def set_text_custom(self, key: str, value: str):
+        if key not in TEXT_KEYS:
+            raise ValueError(f"Unknown text key: {key}")
+        await self._set_settings({f"texts.{key}": {"mode": "custom", "value": value}})
+
+    async def set_text_default(self, key: str):
+        if key not in TEXT_KEYS:
+            raise ValueError(f"Unknown text key: {key}")
+        await self._set_settings({f"texts.{key}": {"mode": "default", "value": None}})
 
     # ═════════════════════════════════════════════════════════════════
     #  USER DATA
