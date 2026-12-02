@@ -1,137 +1,170 @@
 # plugins/fbroadcast.py
 import asyncio
-from pyrogram import filters
+from pyrogram import Client, filters
 from pyrogram.types import Message
+from pyrogram.errors import FloodWait, InputUserDeactivated, UserIsBlocked
 
 from bot import Bot
-from config import OWNER_ID, ADMIN_CHANNEL, LOGGER
-from helper_func import admin
-from broadcast_core import run_broadcast, spawn
+from database.database import get_db
+from helper_func import admin, parse_duration, get_exp_time, flood_wait
 
 
-REPLY_ERROR = "<code>Reply to a message to broadcast it to all bots.</code>"
-
-
-def _format_summary(results, auto_delete=None):
-    header = (
-        "<b>🌐 Fʙʀᴏᴀᴅᴄᴀsᴛ Cᴏᴍᴘʟᴇᴛᴇᴅ</b>"
-        if not auto_delete else
-        f"<b>🌐 Fʙʀᴏᴀᴅᴄᴀsᴛ (Aᴜᴛᴏ-Dᴇʟ {auto_delete}s) Cᴏᴍᴘʟᴇᴛᴇᴅ</b>"
-    )
-
-    grand_total = sum(r["total"] for r in results)
-    grand_ok    = sum(r["successful"] for r in results)
-    grand_blk   = sum(r["blocked"] for r in results)
-    grand_del   = sum(r["deleted"] for r in results)
-    grand_fail  = sum(r["failed"] for r in results)
-
-    body = f"\n\n<b>Oᴠᴇʀᴀʟʟ</b>\n"
-    body += f"• Total: <code>{grand_total}</code>\n"
-    body += f"• ✅ Sent: <code>{grand_ok}</code>\n"
-    body += f"• 🚫 Blocked: <code>{grand_blk}</code>\n"
-    body += f"• 🗑 Deleted: <code>{grand_del}</code>\n"
-    body += f"• ❌ Failed: <code>{grand_fail}</code>"
-
-    per_bot = "\n\n<b>Pᴇʀ-Bᴏᴛ</b>\n"
-    for r in results:
-        per_bot += (
-            f"• <b>{r['bot_id']}</b>: "
-            f"<code>{r['successful']}</code> ✅ / "
-            f"<code>{r['blocked']}</code> 🚫 / "
-            f"<code>{r['deleted']}</code> 🗑 / "
-            f"<code>{r['failed']}</code> ❌\n"
-        )
-
-    return header + body + per_bot
-
-
-async def _run_fbroadcast(client, message, broadcast_msg, auto_delete=None):
+def _active_bots(client: Bot) -> list[Bot]:
     """
-    A Message object is bound to the bot that received it, so it can only
-    reach users of THAT bot. To reach every bot's users, the message is
-    staged once in ADMIN_CHANNEL and each bot copies it from there.
-    (All bots must be members/admins of ADMIN_CHANNEL.)
+    Collects all live Bot instances registered in Pyrogram's storage/clients,
+    falling back to [client] if running standalone.
     """
-    all_clients = client._all_clients
+    found: list[Bot] = []
+    seen_ids = set()
 
-    try:
-        staged = await broadcast_msg.copy(ADMIN_CHANNEL, disable_notification=True)
-    except Exception as e:
-        return await message.reply(
-            "❌ Could not stage the message in ADMIN_CHANNEL.\n"
-            "Make sure every bot is admin there.\n"
-            f"<code>{e}</code>"
-        )
+    # Pyrogram v2 stores active Client instances on Client.storage / internal registry if available
+    clients_map = getattr(Client, "clients", None)
+    if isinstance(clients_map, dict):
+        for c in clients_map.values():
+            if isinstance(c, Bot) and getattr(c, "bot_id", None) not in seen_ids:
+                seen_ids.add(c.bot_id)
+                found.append(c)
 
-    pls_wait = await message.reply(
-        f"<i>🌐 Fʙʀᴏᴀᴅᴄᴀsᴛ ᴘʀᴏᴄᴇꜱꜱɪɴɢ "
-        f"({len(all_clients)} bot(s))...</i>"
-    )
+    if getattr(client, "bot_id", None) not in seen_ids:
+        found.insert(0, client)
 
-    async def one_bot(b):
-        empty = {"bot_id": b.bot_id, "total": 0, "successful": 0,
-                 "blocked": 0, "deleted": 0, "failed": 0}
+    return found
+
+
+async def _broadcast_on_bot(
+    target_bot: Bot,
+    reply_msg: Message,
+    auto_delete_sec: int = 0,
+) -> dict:
+    db = get_db(target_bot.bot_id)
+    users = await db.full_userbase()
+    protect = await db.get_protect_content()
+
+    sent_ok = 0
+    blocked = 0
+    deleted = 0
+    failed = 0
+
+    for uid in users:
         try:
-            users = await b.db.full_userbase()
+            copied = await reply_msg.copy(
+                chat_id=uid,
+                protect_content=protect,
+            )
+            if auto_delete_sec > 0 and copied:
+                await db.add_autodel(uid, [copied.id], auto_delete_sec)
+            sent_ok += 1
+        except FloodWait as e:
+            await asyncio.sleep(flood_wait(e))
+            try:
+                copied = await reply_msg.copy(
+                    chat_id=uid,
+                    protect_content=protect,
+                )
+                if auto_delete_sec > 0 and copied:
+                    await db.add_autodel(uid, [copied.id], auto_delete_sec)
+                sent_ok += 1
+            except UserIsBlocked:
+                await db.del_user(uid)
+                blocked += 1
+            except InputUserDeactivated:
+                await db.del_user(uid)
+                deleted += 1
+            except Exception:
+                failed += 1
+        except UserIsBlocked:
+            await db.del_user(uid)
+            blocked += 1
+        except InputUserDeactivated:
+            await db.del_user(uid)
+            deleted += 1
+        except Exception:
+            failed += 1
+
+        await asyncio.sleep(0.05)
+
+    return {
+        "bot_id": target_bot.bot_id,
+        "username": getattr(target_bot, "username", target_bot.bot_id),
+        "total": len(users),
+        "sent": sent_ok,
+        "blocked": blocked,
+        "deleted": deleted,
+        "failed": failed,
+    }
+
+
+async def _run_fleet_broadcast(
+    client: Bot,
+    message: Message,
+    reply_msg: Message,
+    auto_delete_sec: int = 0,
+):
+    bots = _active_bots(client)
+    status = await message.reply_text(
+        f"<b>🌐 Fleet Broadcast Started</b>\n"
+        f"Active bots: <code>{len(bots)}</code>",
+        quote=True,
+    )
+
+    summaries = []
+    for b in bots:
+        try:
+            res = await _broadcast_on_bot(b, reply_msg, auto_delete_sec=auto_delete_sec)
+            summaries.append(
+                f"• <b>@{res['username']}</b> (<code>{res['bot_id']}</code>): "
+                f"<code>{res['sent']}/{res['total']}</code> sent "
+                f"(blk: {res['blocked']}, del: {res['deleted']}, err: {res['failed']})"
+            )
         except Exception as e:
-            LOGGER(__name__).warning(f"[fbroadcast] {b.bot_id} userbase: {e}")
-            return empty
-
-        async def send(chat_id):
-            return await b.copy_message(
-                chat_id=chat_id,
-                from_chat_id=ADMIN_CHANNEL,
-                message_id=staged.id,
+            summaries.append(
+                f"• <code>{b.bot_id}</code>: error <code>{e}</code>"
             )
 
-        res = await run_broadcast(b, users, send, auto_delete)
-        res["bot_id"] = b.bot_id
-        return res
-
-    async def job():
-        results = await asyncio.gather(*[one_bot(b) for b in all_clients])
-        for r in results:
-            LOGGER(__name__).info(
-                f"[fbroadcast] {r['bot_id']}: "
-                f"{r['successful']} ok, {r['blocked']} blocked, "
-                f"{r['deleted']} deleted, {r['failed']} failed"
-            )
-        await pls_wait.edit(_format_summary(results, auto_delete))
-        # keep the staged copy until auto-delete is over, then remove it
-        if auto_delete:
-            await asyncio.sleep(auto_delete + 30)
         try:
-            await staged.delete()
+            await status.edit_text(
+                f"<b>🌐 Fleet Broadcast Progress</b>\n\n" + "\n".join(summaries)
+            )
         except Exception:
             pass
 
-    spawn(job())
+    ad_line = (
+        f"\n\n<b>Auto-Delete:</b> <code>{get_exp_time(auto_delete_sec)}</code> (persisted)"
+        if auto_delete_sec > 0 else ""
+    )
+    await status.edit_text(
+        f"<b>✅ Fleet Broadcast Complete</b>\n\n"
+        + "\n".join(summaries)
+        + ad_line
+    )
 
 
-@Bot.on_message(filters.private & filters.command('fbroadcast') & admin)
-async def fbroadcast(client: Bot, message: Message):
-    if message.from_user.id != OWNER_ID:
-        return await message.reply("⛔ Owner only.")
+@Bot.on_message(filters.command("fbroadcast") & filters.private & admin)
+async def fbroadcast_cmd(client: Bot, message: Message):
     if not message.reply_to_message:
-        return await message.reply(REPLY_ERROR)
-    await _run_fbroadcast(client, message, message.reply_to_message)
-
-
-@Bot.on_message(filters.private & filters.command('fdbroadcast') & admin)
-async def fdbroadcast(client: Bot, message: Message):
-    if message.from_user.id != OWNER_ID:
-        return await message.reply("⛔ Owner only.")
-    if not message.reply_to_message:
-        return await message.reply(REPLY_ERROR)
-
-    try:
-        duration = int(message.command[1])
-        if duration < 5:
-            return await message.reply("❌ Minimum auto-delete is <b>5s</b>.")
-    except (IndexError, ValueError):
-        return await message.reply(
-            "Usᴀɢᴇ: <code>/fdbroadcast 300</code> "
-            "(reply to a message — 300 = seconds until auto-delete)"
+        return await message.reply_text(
+            "<b>❌ Reply to a message to broadcast across all bots.</b>",
+            quote=True,
         )
+    await _run_fleet_broadcast(
+        client, message, message.reply_to_message, auto_delete_sec=0,
+    )
 
-    await _run_fbroadcast(client, message, message.reply_to_message, auto_delete=duration)
+
+@Bot.on_message(filters.command("fdbroadcast") & filters.private & admin)
+async def fdbroadcast_cmd(client: Bot, message: Message):
+    if not message.reply_to_message:
+        return await message.reply_text(
+            "<b>❌ Reply to a message and pass seconds/duration.</b>\n"
+            "Example: <code>/fdbroadcast 300</code>",
+            quote=True,
+        )
+    sec = parse_duration(message.command[1]) if len(message.command) > 1 else None
+    if sec is None or sec <= 0:
+        return await message.reply_text(
+            "<b>❌ Invalid duration.</b> Use a positive number of seconds.",
+            quote=True,
+        )
+    await _run_fleet_broadcast(
+        client, message, message.reply_to_message, auto_delete_sec=int(sec),
+    )
