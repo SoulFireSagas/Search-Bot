@@ -241,13 +241,28 @@ async def cb_handler(client: Bot, query: CallbackQuery):
             back_kb("p_fsub"))
 
     if data == "p_fsub_rm":
-        channels = await client.db.show_channels()
-        if not channels:
-            return await safe_edit(query, "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\n<i>No channels.</i>",
-                                   back_kb("p_fsub"))
-        rows = [[InlineKeyboardButton(f"➖ {c}", callback_data=f"rm_fsub_{c}")] for c in channels]
-        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
-        return await safe_edit(query, "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\nTap:", InlineKeyboardMarkup(rows))
+            channels = await client.db.show_channels()
+            if not channels:
+                return await safe_edit(
+                    query,
+                    "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\n<i>No channels.</i>",
+                    back_kb("p_fsub"),
+                )
+            rows = []
+            for cid in channels:
+                try:
+                    chat = await client.get_chat(cid)
+                    title = (getattr(chat, "title", None) or str(cid))[:20]
+                    label = f"➖ {title} ({cid})"
+                except Exception:
+                    label = f"➖ {cid}"
+                rows.append([InlineKeyboardButton(label, callback_data=f"rm_fsub_{cid}")])
+            rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_fsub")])
+            return await safe_edit(
+                query,
+                "<b>📢 Rᴇᴍᴏᴠᴇ</b>\n\nTap:",
+                InlineKeyboardMarkup(rows),
+            )
 
     if data.startswith("rm_fsub_"):
         cid = int(data.split("_")[-1])
