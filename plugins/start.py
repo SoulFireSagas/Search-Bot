@@ -14,7 +14,6 @@ from pyrogram.errors import FloodWait
 from bot import Bot
 from config import (
     OWNER_ID, OWNER, BAN_SUPPORT, ADMIN_CHANNEL,
-    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
 )
 from helper_func import (
     encode, decode, get_messages, is_subscribed, get_shortlink,
@@ -34,6 +33,20 @@ SHORT_PREFIX  = "sl_"
 VERIFY_PREFIX = "verify_"
 LEGACY_PREFIX = "yu3elk"
 
+BYPASS_MSG = (
+    "<b><blockquote>🚨 ʙʏᴘᴀss ᴅᴇᴛᴇᴄᴛᴇᴅ 🚨</blockquote>\n\n"
+    "<blockquote>ʟᴏᴏᴋ ᴀᴛ ᴛʜɪs ᴜsᴇʀ ᴛʀʏɪɴɢ ᴛᴏ ʙʏᴘᴀss ʙᴇɪɴɢ ᴏᴠᴇʀsᴍᴀʀᴛ 🥸🖕\n\n"
+    "ɴᴏᴡ ʙᴇ ᴀ ɢᴏᴏᴅ ᴏɴᴇ ᴀɴᴅ sᴏʟᴠᴇ ɪᴛ ᴀɢᴀɪɴ, ᴀɴᴅ ᴛʜɪs ᴛɪᴍᴇ ᴅᴏɴ'ᴛ ɢᴇᴛ sᴍᴀʀᴛ !! 🌚💭</blockquote></b>"
+)
+INVALID_TOKEN_MSG = (
+    "<b>❌ ɪɴᴠᴀʟɪᴅ ᴏʀ ᴀʟʀᴇᴀᴅʏ ᴜsᴇᴅ ᴛᴏᴋᴇɴ</b>\n\n"
+    "<i>ᴘʟᴇᴀsᴇ ᴏᴘᴇɴ ᴛʜᴇ ᴏʀɪɢɪɴᴀʟ ғɪʟᴇ ʟɪɴᴋ ᴀɢᴀɪɴ ᴀɴᴅ ᴄᴏᴍᴘʟᴇᴛᴇ ᴛʜᴇ sᴛᴇᴘ ᴘʀᴏᴘᴇʀʟʏ.</i>"
+)
+EXPIRED_TOKEN_MSG = (
+    "<b>⌛ ᴛᴏᴋᴇɴ ᴇxᴘɪʀᴇᴅ</b>\n\n"
+    "<i>ʏᴏᴜʀ ᴛᴏᴋᴇɴ ᴇxᴘɪʀᴇᴅ. ᴄʟɪᴄᴋ /start ᴛᴏ ɢᴇᴛ ᴀ ғʀᴇsʜ ʟɪɴᴋ.</i>"
+)
+
 
 def _parse_param(param):
     """Return (kind, value). kind is one of: none, verify, short, code."""
@@ -44,9 +57,6 @@ def _parse_param(param):
     if param.startswith(SHORT_PREFIX):
         return "short", param[len(SHORT_PREFIX):]
     if param.startswith(LEGACY_PREFIX):
-        # Old links are never trusted: the code inside is treated like a
-        # normal file link, so the user just goes through the normal flow
-        # (and gets a fresh shortener link if one is needed).
         return "code", param[len(LEGACY_PREFIX):-1]
     return "code", param
 
@@ -68,7 +78,7 @@ def _expire_date(seconds):
 
 def _link_markup(open_label, open_url, tut_label, tutorial, prem_url):
     first = [InlineKeyboardButton(open_label, url=open_url)]
-    if _valid_url(tutorial):                       # "Not Set" is not a URL
+    if _valid_url(tutorial):
         first.append(InlineKeyboardButton(tut_label, url=tutorial))
     rows = [first]
     if _valid_url(prem_url):
@@ -77,25 +87,56 @@ def _link_markup(open_label, open_url, tut_label, tutorial, prem_url):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PHOTO HELPER — upload a local image once, then reuse its file_id
+#  MEDIA / TEXT HELPER — handles custom, default, and "none" (text fallback)
 # ═══════════════════════════════════════════════════════════════════════
-async def send_photo_cached(client: Bot, message: Message, photo: str, **kw):
-    fid = client.photo_cache.get(photo, photo)
-    try:
-        sent = await message.reply_photo(photo=fid, **kw)
-    except Exception:
-        if fid != photo:                       # stale file_id → retry once
-            client.photo_cache.pop(photo, None)
-            sent = await message.reply_photo(photo=photo, **kw)
-        else:
-            raise
-    if photo not in client.photo_cache and getattr(sent, "photo", None):
-        client.photo_cache[photo] = sent.photo.file_id
-    return sent
+async def send_media_or_text(
+    client: Bot,
+    message: Message,
+    media_key: str,
+    caption: str = "",
+    reply_markup=None,
+    quote: bool = False,
+    message_effect_id: int = None,
+):
+    mode, photo = await client.resolve_media(media_key)
+    has_photo = (mode != "none") and bool(photo)
+
+    if has_photo:
+        fid = client.photo_cache.get(photo, photo)
+        kw = {
+            "caption": caption,
+            "reply_markup": reply_markup,
+            "quote": quote,
+        }
+        if message_effect_id:
+            kw["message_effect_id"] = message_effect_id
+        try:
+            sent = await message.reply_photo(photo=fid, **kw)
+        except Exception:
+            if fid != photo:
+                client.photo_cache.pop(photo, None)
+                sent = await message.reply_photo(photo=photo, **kw)
+            else:
+                return await message.reply_text(
+                    text=caption or " ",
+                    reply_markup=reply_markup,
+                    quote=quote,
+                    disable_web_page_preview=True,
+                )
+        if photo not in client.photo_cache and getattr(sent, "photo", None):
+            client.photo_cache[photo] = sent.photo.file_id
+        return sent
+    else:
+        return await message.reply_text(
+            text=caption or " ",
+            reply_markup=reply_markup,
+            quote=quote,
+            disable_web_page_preview=True,
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  VERIFICATION PAGE  (per-user random token, expires, minimum time)
+#  VERIFICATION PAGE  (per-user random token, per-bot bypass timings)
 # ═══════════════════════════════════════════════════════════════════════
 async def _send_verify_page(client: Bot, message: Message, verify: dict,
                             raw_param: str, cfg: dict, vry_exp: int):
@@ -111,12 +152,11 @@ async def _send_verify_page(client: Bot, message: Message, verify: dict,
     except Exception as e:
         print(f"[{client.bot_id}] verify shortlink failed: {e}")
         return await message.reply(
-            "⚠️ The verification service is unavailable right now. "
-            "Please try again in a few minutes.",
+            "<b>⚠️ ᴛʜᴇ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ sᴇʀᴠɪᴄᴇ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
+            "<i>ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ɪɴ ᴀ ғᴇᴡ ᴍɪɴᴜᴛᴇs.</i>",
             quote=True,
         )
 
-    # remember the token, when it was made, and the link the user came for
     verify.update({
         "verify_token": token,
         "token_time": time.time(),
@@ -127,14 +167,14 @@ async def _send_verify_page(client: Bot, message: Message, verify: dict,
     await client.db.db_update_verify_status(user_id, verify)
 
     prem_url = await client.db.get_premium_url()
-    return await send_photo_cached(
-        client, message, client.shortener_pic,
+    return await send_media_or_text(
+        client, message, "shortener_pic",
         caption=(
-            f"<b>Your token has expired. Please refresh your token to continue.</b>\n\n"
-            f"<b>Token Timeout:</b> {get_exp_time(vry_exp)}\n\n"
-            f"<b>What is the token?</b>\n\n"
-            f"This is an ads token. Passing one ad allows you to use the bot "
-            f"for {get_exp_time(vry_exp)}."
+            f"<b>ʏᴏᴜʀ ᴛᴏᴋᴇɴ ʜᴀs ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ ʀᴇғʀᴇsʜ ʏᴏᴜʀ ᴛᴏᴋᴇɴ ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.</b>\n\n"
+            f"<b>ᴛᴏᴋᴇɴ ᴛɪᴍᴇᴏᴜᴛ:</b> {get_exp_time(vry_exp)}\n\n"
+            f"<b>ᴡʜᴀᴛ ɪs ᴛʜᴇ ᴛᴏᴋᴇɴ?</b>\n\n"
+            f"<i>ᴛʜɪs ɪs ᴀɴ ᴀᴅs ᴛᴏᴋᴇɴ. ᴘᴀssɪɴɢ ᴏɴᴇ ᴀᴅ ᴀʟʟᴏᴡs ʏᴏᴜ ᴛᴏ ᴜsᴇ ᴛʜᴇ ʙᴏᴛ "
+            f"ғᴏʀ {get_exp_time(vry_exp)}.</i>"
         ),
         reply_markup=_link_markup(
             "• ᴏᴘᴇɴ ʟɪɴᴋ •", short, '• ᴛᴜᴛᴏʀɪᴀʟ •', cfg.get("tutorial"), prem_url,
@@ -151,20 +191,17 @@ async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
     is_admin = user_id == OWNER_ID or await client.db.admin_exist(user_id)
     is_premium = await client.prem.is_premium_user(user_id)
-    privileged = is_admin or is_premium           # skips force-sub, shortener, verification
+    privileged = is_admin or is_premium
 
-    # banned?  (single lookup, not the whole ban list)
     if await client.db.ban_user_exist(user_id):
         return await message.reply_text(
-            "<b>⛔️ You are Bᴀɴɴᴇᴅ from using this bot.</b>\n\n"
-            "<i>Contact support if this is a mistake.</i>",
+            "<b>⛔️ ʏᴏᴜ ᴀʀᴇ ʙᴀɴɴᴇᴅ ғʀᴏᴍ ᴜsɪɴɢ ᴛʜɪs ʙᴏᴛ.</b>\n\n"
+            "<i>ᴄᴏɴᴛᴀᴄᴛ sᴜᴘᴘᴏʀᴛ ɪғ ᴛʜɪs ɪs ᴀ ᴍɪsᴛᴀᴋᴇ.</i>",
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("Contact Support", url=BAN_SUPPORT)]]
             ),
         )
 
-    # Register the user FIRST. Verification state lives on the user's
-    # document, so it cannot be stored for someone who isn't saved yet.
     if not await client.db.present_user(user_id):
         try:
             await client.db.add_user(user_id)
@@ -174,9 +211,12 @@ async def start_command(client: Bot, message: Message):
     raw = message.command[1] if len(message.command) > 1 else None
     kind, value = _parse_param(raw)
 
-    # force-sub?  (owner, admins and premium users are skipped inside)
     if not await is_subscribed(client, user_id):
         return await not_joined(client, message)
+
+    bypass_cfg = await client.get_bypass_cfg()
+    token_ttl = int(bypass_cfg["token_ttl"])
+    min_seconds = int(bypass_cfg["min_seconds"])
 
     # ── verification (owner, admins and premium users never need it) ──
     if not privileged and await client.db.verification_status():
@@ -188,25 +228,19 @@ async def start_command(client: Bot, message: Message):
             verified_at = float(verify.get("verified_time") or 0)
             if verify.get("is_verified") and vry_exp < time.time() - verified_at:
                 await client.db.update_verify_status(user_id, is_verified=False)
-                verify = await client.db.get_verify_status(user_id)   # fresh copy
+                verify = await client.db.get_verify_status(user_id)
 
             if kind == "verify":
                 stored = verify.get("verify_token") or ""
                 if not value or not stored or stored != value:
-                    return await message.reply(
-                        "❌ Your token is invalid or expired. Try again by clicking /start."
-                    )
+                    return await message.reply(INVALID_TOKEN_MSG, quote=True)
                 token_time = float(verify.get("token_time") or 0)
-                if token_time:      # tokens made by older versions have no timestamp
+                if token_time:
                     age = time.time() - token_time
-                    if age > SHORT_TOKEN_TTL:
-                        return await message.reply(
-                            "⌛ This token has expired. Click /start to get a new one."
-                        )
-                    if age < MIN_TOKEN_SECONDS:
-                        return await message.reply(
-                            "⚠️ Please open the link and finish it before coming back."
-                        )
+                    if age > token_ttl:
+                        return await message.reply(EXPIRED_TOKEN_MSG, quote=True)
+                    if age < min_seconds:
+                        return await message.reply(BYPASS_MSG, quote=True)
 
                 saved = verify.get("verify_payload") or ""
                 verify.update({
@@ -218,12 +252,11 @@ async def start_command(client: Bot, message: Message):
                 cur = await client.db.get_verify_count(user_id)
                 await client.db.set_verify_count(user_id, cur + 1)
                 await message.reply(
-                    f"✅ Verified! Valid for {get_exp_time(vry_exp)}.",
+                    f"<b>✅ ᴠᴇʀɪғɪᴇᴅ! ᴠᴀʟɪᴅ ғᴏʀ {get_exp_time(vry_exp)}.</b>",
                     quote=True,
                 )
                 if not saved:
                     return
-                # carry on with the file link the user originally opened
                 raw = saved
                 kind, value = _parse_param(raw)
 
@@ -238,28 +271,22 @@ async def start_command(client: Bot, message: Message):
     redeemed = False
 
     if kind == "short":
-        status, tok_code = await client.sl.consume(value, user_id, MIN_TOKEN_SECONDS)
+        status, tok_code = await client.sl.consume(value, user_id, min_seconds, ttl=token_ttl)
         if status == "ok":
             code, redeemed = tok_code, True
         elif status == "too_fast":
-            return await message.reply(
-                "⚠️ Please open the link and finish it before coming back.",
-                quote=True,
-            )
-        elif status == "expired" and tok_code:
-            code = tok_code            # goes through the gate below → fresh link
+            return await message.reply(BYPASS_MSG, quote=True)
+        elif status == "expired":
+            return await message.reply(EXPIRED_TOKEN_MSG, quote=True)
         else:
-            return await message.reply(
-                "❌ This link is invalid, expired or already used.\n\n"
-                "Please open the original file link again.",
-                quote=True,
-            )
+            return await message.reply(INVALID_TOKEN_MSG, quote=True)
 
     # ── welcome screen (plain /start) ──
     if not code:
-        return await send_photo_cached(
-            client, message, client.start_pic,
-            caption=client.start_msg.format(
+        start_tpl = await client.resolve_text("start_msg")
+        return await send_media_or_text(
+            client, message, "start_pic",
+            caption=start_tpl.format(
                 first=message.from_user.first_name,
                 last=message.from_user.last_name,
                 username=None if not message.from_user.username else '@' + message.from_user.username,
@@ -297,7 +324,6 @@ async def _deliver_files(client: Bot, message: Message, code: str):
         mult = abs(client.db_channel.id)
 
         def _msg_id(x):
-            # exact integer maths (the old float division lost precision on big ids)
             q, r = divmod(int(x), mult)
             if r:
                 raise ValueError("bad id")
@@ -312,13 +338,13 @@ async def _deliver_files(client: Bot, message: Message, code: str):
             raise ValueError("bad link")
     except Exception as e:
         print(f"decode error: {e}")
-        return await message.reply("❌ This link is invalid or broken.", quote=True)
+        return await message.reply("<b>❌ ᴛʜɪs ʟɪɴᴋ ɪs ɪɴᴠᴀʟɪᴅ ᴏʀ ʙʀᴏᴋᴇɴ.</b>", quote=True)
 
-    temp = await message.reply("<b>Please wait...</b>")
+    temp = await message.reply("<b>ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ...</b>")
     try:
         messages = await get_messages(client, ids)
     except Exception as e:
-        await message.reply_text("Something went wrong!")
+        await message.reply_text("<b>sᴏᴍᴇᴛʜɪɴɢ ᴡᴇɴᴛ ᴡʀᴏɴɢ!</b>")
         print(f"get_messages error: {e}")
         return
     finally:
@@ -362,12 +388,10 @@ async def _deliver_files(client: Bot, message: Message, code: str):
 
     if not sent_msgs:
         return await message.reply(
-            "❌ The file could not be found. It may have been removed.",
+            "<b>❌ ᴛʜᴇ ғɪʟᴇ ᴄᴏᴜʟᴅ ɴᴏᴛ ʙᴇ ғᴏᴜɴᴅ. ɪᴛ ᴍᴀʏ ʜᴀᴠᴇ ʙᴇᴇɴ ʀᴇᴍᴏᴠᴇᴅ.</b>",
             quote=True,
         )
 
-    # Auto-delete is queued in Mongo and handled by the scheduler
-    # (no sleeping inside the handler, survives restarts/sleep).
     if file_auto_del > 0:
         note = await message.reply(
             f"<b>Tʜɪs Fɪʟᴇ ᴡɪʟʟ ʙᴇ Dᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
@@ -377,31 +401,32 @@ async def _deliver_files(client: Bot, message: Message, code: str):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SHORTLINK PAGE  — returns True if it replied, False if the shortener
-#  is not configured (the caller then delivers the files normally)
+#  SHORTLINK PAGE  — returns True if it replied, False if not configured
 # ═══════════════════════════════════════════════════════════════════════
 async def short_url(client: Bot, message: Message, code: str) -> bool:
     cfg = await client.db.get_shortener_cfg()
     if not _api_ready(cfg):
         return False
 
-    token = await client.sl.create(message.from_user.id, code)
+    bypass_cfg = await client.get_bypass_cfg()
+    token = await client.sl.create(message.from_user.id, code, ttl=int(bypass_cfg["token_ttl"]))
     link = f"https://t.me/{client.username}?start={SHORT_PREFIX}{token}"
     try:
         short_link = await get_shortlink(cfg["url"], cfg["api"], link)
     except Exception as e:
         print(f"[{client.bot_id}] shortlink failed: {e}")
         await message.reply(
-            "⚠️ The link service is unavailable right now. "
-            "Please try again in a few minutes.",
+            "<b>⚠️ ᴛʜᴇ ʟɪɴᴋ sᴇʀᴠɪᴄᴇ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
+            "<i>ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ɪɴ ᴀ ғᴇᴡ ᴍɪɴᴜᴛᴇs.</i>",
             quote=True,
         )
         return True
 
     prem_url = await client.db.get_premium_url()
-    await send_photo_cached(
-        client, message, client.shortener_pic,
-        caption=client.short_msg,
+    short_caption = await client.resolve_text("short_msg")
+    await send_media_or_text(
+        client, message, "shortener_pic",
+        caption=short_caption,
         reply_markup=_link_markup(
             "• ᴏᴘᴇɴ ʟɪɴᴋ", short_link, "ᴛᴜᴛᴏʀɪᴀʟ •", cfg.get("tutorial"), prem_url,
         ),
@@ -410,56 +435,63 @@ async def short_url(client: Bot, message: Message, code: str) -> bool:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  NOT-JOINED (force-sub prompt)
+#  NOT-JOINED (force-sub prompt + per-channel joined checklist)
 # ═══════════════════════════════════════════════════════════════════════
 async def not_joined(client: Bot, message: Message):
     temp = await message.reply("<b><i>Checking Subscription...</i></b>")
     user_id = message.from_user.id
     buttons = []
+    status_lines = []
     count = 0
 
     try:
         all_channels = await client.db.show_channels()
         fs_exp = await client.db.get_fs_timer()
-        for chat_id in all_channels:
+        for idx, chat_id in enumerate(all_channels, 1):
             mode = await client.db.get_channel_mode(chat_id)
             await message.reply_chat_action(ChatAction.TYPING)
 
-            if not await is_sub(client, user_id, chat_id):
-                try:
-                    if chat_id in client.chat_data_cache:
-                        data = client.chat_data_cache[chat_id]
-                    else:
-                        data = await client.get_chat(chat_id)
-                        client.chat_data_cache[chat_id] = data
+            if chat_id in client.chat_data_cache:
+                data = client.chat_data_cache[chat_id]
+            else:
+                data = await client.get_chat(chat_id)
+                client.chat_data_cache[chat_id] = data
 
-                    name = data.title
-                    if mode == "on" and not data.username:
+            name = data.title
+            joined = await is_sub(client, user_id, chat_id)
+
+            if joined:
+                status_lines.append(f"{idx}. {name} — ✅")
+                continue
+
+            status_lines.append(f"{idx}. {name} — ❌")
+            try:
+                if mode == "on" and not data.username:
+                    invite = await client.create_chat_invite_link(
+                        chat_id=chat_id, creates_join_request=True,
+                        expire_date=_expire_date(fs_exp),
+                    )
+                    link = invite.invite_link
+                else:
+                    if data.username:
+                        link = f"https://t.me/{data.username}"
+                    else:
                         invite = await client.create_chat_invite_link(
-                            chat_id=chat_id, creates_join_request=True,
+                            chat_id=chat_id,
                             expire_date=_expire_date(fs_exp),
                         )
                         link = invite.invite_link
-                    else:
-                        if data.username:
-                            link = f"https://t.me/{data.username}"
-                        else:
-                            invite = await client.create_chat_invite_link(
-                                chat_id=chat_id,
-                                expire_date=_expire_date(fs_exp),
-                            )
-                            link = invite.invite_link
 
-                    buttons.append([InlineKeyboardButton(text=name, url=link)])
-                    count += 1
-                    await temp.edit(f"<b>{'! ' * count}</b>")
+                buttons.append([InlineKeyboardButton(text=name, url=link)])
+                count += 1
+                await temp.edit(f"<b>{'! ' * count}</b>")
 
-                except Exception as e:
-                    print(f"Error with chat {chat_id}: {e}")
-                    return await temp.edit(
-                        f"<b>! Error, Contact developer: @{OWNER}</b>\n"
-                        f"<blockquote>{e}</blockquote>"
-                    )
+            except Exception as e:
+                print(f"Error with chat {chat_id}: {e}")
+                return await temp.edit(
+                    f"<b>! Error, Contact developer: @{OWNER}</b>\n"
+                    f"<blockquote>{e}</blockquote>"
+                )
 
         try:
             buttons.append([InlineKeyboardButton(
@@ -469,17 +501,26 @@ async def not_joined(client: Bot, message: Message):
         except IndexError:
             pass
 
-        await send_photo_cached(
-            client, message, client.force_pic,
-            caption=client.force_msg.format(
-                first=message.from_user.first_name,
-                last=message.from_user.last_name,
-                username=None if not message.from_user.username else '@' + message.from_user.username,
-                mention=message.from_user.mention,
-                id=message.from_user.id,
-            ),
+        force_tpl = await client.resolve_text("force_msg")
+        base_caption = force_tpl.format(
+            first=message.from_user.first_name,
+            last=message.from_user.last_name,
+            username=None if not message.from_user.username else '@' + message.from_user.username,
+            mention=message.from_user.mention,
+            id=message.from_user.id,
+        )
+        checklist_block = "\n".join(status_lines)
+        full_caption = f"{base_caption}\n\n<blockquote>{checklist_block}</blockquote>" if checklist_block else base_caption
+
+        await send_media_or_text(
+            client, message, "force_pic",
+            caption=full_caption,
             reply_markup=InlineKeyboardMarkup(buttons),
         )
+        try:
+            await temp.delete()
+        except Exception:
+            pass
     except Exception as e:
         print(f"Final Error: {e}")
         await temp.edit(
@@ -525,8 +566,9 @@ async def profile_cmd(client: Bot, message: Message):
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('help') & filters.private)
 async def help_cmd(client: Bot, message: Message):
+    help_text = await client.resolve_text("help_txt")
     await message.reply_text(
-        text=client.help_txt,
+        text=help_text,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
              InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
@@ -644,7 +686,8 @@ async def fallback_text_handler(client: Bot, message: Message):
         "start", "help", "request", "profile"
     }:
         return
-    await message.reply(client.fallback_msg, quote=True)
+    fb_text = await client.resolve_text("fallback_msg")
+    await message.reply(fb_text, quote=True)
 
 
 @Bot.on_message(filters.private & ~filters.text & ~filters.service)
@@ -654,4 +697,6 @@ async def fallback_media_handler(client: Bot, message: Message):
         return
     if (message.chat.id, uid) in client.pending:
         return
-    await message.reply(client.fallback_msg, quote=True)
+    fb_text = await client.resolve_text("fallback_msg")
+    await message.reply(fb_text, quote=True)
+
