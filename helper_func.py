@@ -66,6 +66,26 @@ def parse_duration(raw: str):
     return total
 
 
+async def get_message_id(client: Bot, message: Message) -> int:
+    if message.forward_from_chat and message.forward_from_chat.id == client.db_channel.id:
+        return message.forward_from_message_id
+    if message.forward_from_chat or message.forward_sender_name or not message.text:
+        return 0
+    pattern = r"https://t\.me/(?:c/)?(?:\w+)/(\d+)"
+    matches = re.findall(pattern, message.text)
+    if not matches:
+        return 0
+    msg_id = int(matches[0])
+    db_username = getattr(client.db_channel, "username", None)
+    if db_username and message.text.startswith(f"https://t.me/{db_username}/"):
+        return msg_id
+    raw_id = str(client.db_channel.id)
+    internal_id = raw_id[4:] if raw_id.startswith("-100") else raw_id.lstrip("-")
+    if f"https://t.me/c/{internal_id}/" in message.text:
+        return msg_id
+    return 0
+
+
 async def get_messages(client: Bot, message_ids):
     ids = list(message_ids)
     out = []
