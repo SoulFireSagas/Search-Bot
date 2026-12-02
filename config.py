@@ -56,6 +56,17 @@ _DEFAULTS = {
     ),
 }
 
+MEDIA_KEYS = ("start_pic", "force_pic", "shortener_pic")
+TEXT_KEYS = (
+    "start_msg",
+    "force_msg",
+    "short_msg",
+    "non_short_msg",
+    "fallback_msg",
+    "about_txt",
+    "help_txt",
+)
+
 # env-variable prefix for each per-bot text/picture setting
 _ENV_NAMES = {
     "start_pic":     "START_PIC",
@@ -100,19 +111,20 @@ BOTS = [
 # ═══════════════════════════════════════════════════════════════════════
 APP_ID        = _int("APP_ID")
 API_HASH      = os.environ.get("API_HASH", "").strip()
+IMGBB_API_KEY = os.environ.get("IMGBB_API_KEY", "").strip()
 
 OWNER         = os.environ.get("OWNER", "AdultsArcBot")
 OWNER_ID      = _int("OWNER_ID")
 ADMIN_CHANNEL = _int("ADMIN_CHANNEL")
 
-PORT          = os.environ.get("PORT", "8080")
+PORT          = os.environ.get("PORT", "5000")
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
 DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
 
 BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/AdultsArcBot")
-TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 50)
+TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 20)
 
-# Shortener / verification tokens
+# Fallback shortener / verification token timings (used when per-bot values are not set)
 SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 660)   # seconds a token stays valid
 MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 60)   # earliest a token may be redeemed
 
