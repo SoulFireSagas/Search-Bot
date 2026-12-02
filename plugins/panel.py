@@ -188,12 +188,6 @@ async def build_main_panel(client):
     return text, InlineKeyboardMarkup(kb)
 
 
-@Bot.on_message(filters.command("settings") & filters.private & admin)
-async def settings_cmd(client: Bot, message: Message):
-    text, kb = await build_main_panel(client)
-    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
-
-
 # ═══════════════════════════════════════════════════════════════════════
 #  ADMINS (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
@@ -510,23 +504,26 @@ async def _photo_detail_panel(client, key):
 
 
 async def _text_panel(client):
-    lines = []
-    for key, label in _TEXT_TARGETS:
-        active_txt = await client.resolve_text(key)
-        lines.append(f"• <b>{label}:</b> <i>{short(active_txt, 32)}</i>")
     text = (
         f"<b>📄 Tᴇxᴛs</b> <code>({client.bot_id})</code>\n\n"
-        f"<blockquote>" + "\n".join(lines) + "</blockquote>"
+        "<blockquote>"
+        "<b>Vᴀʀɪᴀʙʟᴇs:</b>\n"
+        "• <code>{mention}</code> — ᴜsᴇʀ ᴍᴇɴᴛɪᴏɴ\n"
+        "• <code>{username}</code> — <code>@username</code> ᴏʀ <code>None</code>\n"
+        "• <code>{first}</code> — ꜰɪʀsᴛ ɴᴀᴍᴇ\n"
+        "• <code>{last}</code> — ʟᴀsᴛ ɴᴀᴍᴇ\n"
+        "• <code>{id}</code> — ᴜsᴇʀ ID"
+        "</blockquote>"
     )
     kb = [
         [InlineKeyboardButton("Sᴛᴀʀᴛ", callback_data="p_txt_detail_start"),
-         InlineKeyboardButton("Fsᴜʙ", callback_data="p_txt_detail_fsub"),
-         InlineKeyboardButton("Sʜʀ", callback_data="p_txt_detail_short")],
-        [InlineKeyboardButton("Nᴏɴ-Sʜʀ", callback_data="p_txt_detail_non_short"),
-         InlineKeyboardButton("Fᴀʟʟʙᴀᴄᴋ", callback_data="p_txt_detail_fallback")],
-        [InlineKeyboardButton("Aʙᴏᴜᴛ", callback_data="p_txt_detail_about"),
-         InlineKeyboardButton("Hᴇʟᴘ", callback_data="p_txt_detail_help"),
-         InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+         InlineKeyboardButton("Fsᴜʙ", callback_data="p_txt_detail_fsub")],
+        [InlineKeyboardButton("Sʜʀ", callback_data="p_txt_detail_short"),
+         InlineKeyboardButton("Nᴏɴ-Sʜʀ", callback_data="p_txt_detail_non_short")],
+        [InlineKeyboardButton("Fᴀʟʟʙᴀᴄᴋ", callback_data="p_txt_detail_fallback"),
+         InlineKeyboardButton("Aʙᴏᴜᴛ", callback_data="p_txt_detail_about")],
+        [InlineKeyboardButton("Hᴇʟᴘ", callback_data="p_txt_detail_help")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
@@ -633,14 +630,6 @@ async def _fs_premium_panel(client):
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
     ]
     return text, InlineKeyboardMarkup(kb)
-
-
-@Bot.on_message(filters.command("fsettings") & filters.private)
-async def fsettings_cmd(client: Bot, message: Message):
-    if message.from_user.id != OWNER_ID:
-        return await message.reply("⛔ Owner only.")
-    text, kb = await _fs_main_panel(client)
-    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -900,65 +889,3 @@ async def _process_pending(client, message, entry):
 
     return False, "⚠️ Unknown action.", "settings"
 
-
-@Bot.on_message(filters.private & (filters.text | filters.photo) & ~filters.command([
-    "start", "help", "settings", "fsettings", "request", "profile", "cc",
-    "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast",
-    "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
-]))
-async def pending_input_handler(client: Bot, message: Message):
-    key = (message.chat.id, message.from_user.id)
-    entry = client.pending.get(key)
-    if not entry:
-        return
-    uid = message.from_user.id
-    if not (uid == OWNER_ID or await client.db.admin_exist(uid)):
-        return
-
-    action = entry["action"]
-    if action.startswith("fs_") and uid != OWNER_ID:
-        client.pending.pop(key, None)
-        return await message.reply("⛔ Owner only.", quote=True)
-
-    if _expired(entry):
-        client.pending.pop(key, None)
-        return await message.reply(
-            "⌛ <b>Time expired.</b>\nThe 30-second window has passed.",
-            quote=True,
-        )
-
-    ok, text, back = await _process_pending(client, message, entry)
-
-    client.pending.pop(key, None)
-    try:
-        await message.delete()
-    except Exception:
-        pass
-
-    msg_id = entry.get("msg_id")
-    if msg_id:
-        try:
-            await client.edit_message_text(
-                chat_id=message.chat.id,
-                message_id=msg_id,
-                text=text,
-                reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
-            )
-            await asyncio.sleep(1.2)
-            text2, kb2 = await _render_panel_by_key(client, back)
-            await client.edit_message_text(
-                chat_id=message.chat.id,
-                message_id=msg_id,
-                text=text2,
-                reply_markup=kb2,
-                disable_web_page_preview=True,
-            )
-        except MessageNotModified:
-            pass
-        except Exception as e:
-            print(f"[pending edit] {e}")
-    else:
-        await message.reply(
-            text, quote=True,
-            reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
-        )
