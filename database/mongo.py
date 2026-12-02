@@ -1,17 +1,23 @@
 # database/mongo.py
-# ONE shared Mongo client for the whole process (all bots, all helpers).
-import motor.motor_asyncio
+from motor.motor_asyncio import AsyncIOMotorClient
 from config import DB_URI
 
-_client = None
+_client: AsyncIOMotorClient | None = None
 
 
-def get_client():
+def get_client() -> AsyncIOMotorClient:
     global _client
     if _client is None:
-        _client = motor.motor_asyncio.AsyncIOMotorClient(
-            DB_URI,
-            maxPoolSize=20,
-            serverSelectionTimeoutMS=15000,
-        )
+        if not DB_URI:
+            raise RuntimeError("DATABASE_URL is not set.")
+        _client = AsyncIOMotorClient(DB_URI)
     return _client
+
+
+def close_client():
+    global _client
+    if _client is not None:
+        try:
+            _client.close()
+        finally:
+            _client = None
