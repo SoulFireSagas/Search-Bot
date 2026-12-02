@@ -13,7 +13,7 @@ from pyrogram.types import (
 from pyrogram.errors import FloodWait
 
 from bot import Bot
-from helper_func import encode, get_message_id, admin
+from helper_func import encode, get_message_id, admin, flood_wait
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -39,7 +39,7 @@ async def _copy_to_db_and_link(client: Client, msg: Message) -> str:
             disable_notification=True,
         )
     except FloodWait as e:
-        await asyncio.sleep(e.x)
+        await asyncio.sleep(flood_wait(e))
         post = await msg.copy(
             chat_id=client.db_channel.id,
             disable_notification=True,
@@ -191,7 +191,7 @@ async def custom_batch(client: Bot, message: Message):
             )
             collected.append(sent.id)
         except FloodWait as e:
-            await asyncio.sleep(e.x)
+            await asyncio.sleep(flood_wait(e))
             sent = await user_msg.copy(
                 client.db_channel.id,
                 disable_notification=True,
