@@ -44,7 +44,7 @@ class Bot(Client):
         # Per-bot DB instances (they share ONE Mongo client)
         self.db   = SS_BOTZ(DB_URI, DB_NAME, bot_id)
         self.prem = PremiumDB(DB_URI, DB_NAME, bot_id)
-        self.sl   = ShortLinkDB(bot_id)        # shortener tokens
+        self.sl   = ShortLinkDB(bot_id, DB_NAME)        # shortener tokens
 
         # Per-bot in-memory state
         self.pending          = {}
