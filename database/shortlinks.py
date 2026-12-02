@@ -3,7 +3,7 @@ import secrets
 import string as _string
 import time
 
-from config import SHORT_TOKEN_TTL
+from config import SHORT_TOKEN_TTL, DB_NAME
 from database.mongo import get_client
 
 
@@ -17,7 +17,8 @@ class ShortLinkDB:
 
     def __init__(self, bot_id: str, db_name: str = None):
         client = get_client()
-        db = client[db_name] if db_name else client.get_default_database()
+        target_db = db_name or DB_NAME
+        db = client[target_db] if target_db else client.get_default_database()
         self.col = db[f"shortlink_tokens_{bot_id}"]
         self._indexed = False
 
