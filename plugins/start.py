@@ -593,6 +593,7 @@ async def cc_cmd(client: Bot, message: Message):
         "/settings — open settings panel\n"
         "/fsettings — global settings (owner only)\n"
         "/cc — this list\n"
+        "/img — upload photo/image to ImgBB link\n"
         "/broadcast — normal broadcast\n"
         "/dbroadcast &lt;secs&gt; — broadcast with auto-delete\n"
         "/pbroadcast — broadcast and pin\n"
