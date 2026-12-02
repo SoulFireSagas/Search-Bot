@@ -109,12 +109,12 @@ PORT          = os.environ.get("PORT", "8080")
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
 DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
 
-BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/SSbotz_Support")
+BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/AdultsArcBot")
 TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 50)
 
 # Shortener / verification tokens
-SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 1800)   # seconds a token stays valid
-MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 15)   # earliest a token may be redeemed
+SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 660)   # seconds a token stays valid
+MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 60)   # earliest a token may be redeemed
 
 # main.py refuses to start while any of these is empty
 REQUIRED_SETTINGS = {
