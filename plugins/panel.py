@@ -67,10 +67,15 @@ def back_kb(target, label="« ʙᴀᴄᴋ"):
 
 
 async def safe_edit(query, text, markup=None, disable_preview=True):
+    msg = query.message
     try:
-        await query.message.edit_text(
-            text=text, reply_markup=markup, disable_web_page_preview=disable_preview
-        )
+        if msg.photo or msg.video or msg.animation or msg.document:
+            # media message (e.g. the start screen picture): edit the caption
+            await msg.edit_caption(caption=text, reply_markup=markup)
+        else:
+            await msg.edit_text(
+                text=text, reply_markup=markup, disable_web_page_preview=disable_preview
+            )
     except MessageNotModified:
         pass
 
@@ -448,7 +453,7 @@ async def _stats_panel(client):
     channels = await client.db.show_channels()
     fsub_stats = await client.db.get_fsub_stats()
     total_verify = await client.db.get_total_verify_count()
-    uptime = get_readable_time((datetime.now() - client.uptime).seconds)
+    uptime = get_readable_time(int((datetime.now() - client.uptime).total_seconds()))
 
     text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b> <code>({client.bot_id})</code>
 
@@ -668,7 +673,11 @@ async def _process_pending(client, message, entry):
             if uid is None or len(str(abs(uid))) < 6:
                 skipped += 1
                 continue
-            if await client.db.admin_exist(uid) or uid == OWNER_ID:
+            if (
+                await client.db.admin_exist(uid)
+                or uid == OWNER_ID
+                or await client.prem.is_premium_user(uid)
+            ):
                 skipped += 1
                 continue
             if await client.db.ban_user_exist(uid):
@@ -724,13 +733,14 @@ async def _process_pending(client, message, entry):
         ids = text.split()
         if not ids:
             return False, "❌ No IDs given.", "fs_ban"
+        protected = set(await global_list_admins()) | set(await global_list_premium())
         added, skipped = 0, 0
         for tok in ids:
             uid = _try_int(tok)
             if uid is None or len(str(abs(uid))) < 6:
                 skipped += 1
                 continue
-            if uid == OWNER_ID:
+            if uid == OWNER_ID or uid in protected:
                 skipped += 1
                 continue
             await global_add_ban(uid)
@@ -781,12 +791,24 @@ async def _process_pending(client, message, entry):
 
 # ═══════════════════════════════════════════════════════════════════════
 #  PENDING INPUT HANDLER
+#  Matches ONLY while a settings prompt is waiting for this user, so it no
+#  longer swallows normal messages (the fallback reply in start.py works).
 # ═══════════════════════════════════════════════════════════════════════
+async def _has_pending(flt, client, message):
+    return bool(
+        message.from_user
+        and (message.chat.id, message.from_user.id) in client.pending
+    )
+
+
+has_pending = filters.create(_has_pending)
+
+
 @Bot.on_message(filters.private & filters.text & ~filters.command([
     "start", "help", "settings", "fsettings", "request", "profile", "cc",
     "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast", 
     "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
-]))
+]) & has_pending)
 async def pending_input_handler(client: Bot, message: Message):
     key = (message.chat.id, message.from_user.id)
     entry = client.pending.get(key)
