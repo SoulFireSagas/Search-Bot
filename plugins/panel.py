@@ -1,29 +1,26 @@
 # plugins/panel.py
 import asyncio
+import time
 import os
+from datetime import datetime
 import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
 )
-from pyrogram.errors import FloodWait, InputUserDeactivated, UserIsBlocked
+from pyrogram.errors import MessageNotModified
 
 from bot import Bot
-from config import (
-    OWNER_ID, IMGBB_API_KEY, MEDIA_KEYS, TEXT_KEYS, _DEFAULTS,
-)
-from database.database import (
-    DEFAULT_AUTO_DELETE_TIMER, DEFAULT_FS_EXPIRY_TIMER,
-)
-from helper_func import (
-    admin, owner_only, get_exp_time, parse_duration,
-    ask_input, ask_photo, flood_wait,
+from config import OWNER_ID, IMGBB_API_KEY, _DEFAULTS
+from helper_func import get_exp_time, get_readable_time, admin
+from database.fsettings_helper import (
+    global_add_admin, global_del_admin, global_list_admins,
+    global_add_ban, global_del_ban, global_list_bans,
+    global_add_premium, global_remove_premium, global_list_premium,
 )
 
-# ═══════════════════════════════════════════════════════════════════════
-#  SMALL HELPERS
-# ═══════════════════════════════════════════════════════════════════════
-_on_off = lambda v: "ON ✅" if v else "OFF ❌"
+
+PENDING_TTL = 30
 
 _PHOTO_TARGETS = [
     ("start_pic", "start"),
@@ -40,38 +37,60 @@ _TEXT_TARGETS = [
     ("about_txt", "about"),
     ("help_txt", "help"),
 ]
-
 _TEXT_SHORT_TO_KEY = {short: key for key, short in _TEXT_TARGETS}
 
 
-def _short_url(u: str) -> str:
-    if not u or u == "Not Set":
-        return "Not Set"
-    return u if len(u) <= 36 else u[:33] + "..."
+def _set_pending(client, chat_id, user_id, action, extra=None, msg_id=None):
+    client.pending[(chat_id, user_id)] = {
+        "action": action,
+        "extra": extra or {},
+        "msg_id": msg_id,
+        "deadline": time.time() + PENDING_TTL,
+    }
 
 
-def _text_preview(txt: str) -> str:
-    clean = " ".join((txt or "").split())
-    if not clean:
-        return "Empty"
-    return clean if len(clean) <= 45 else clean[:42] + "..."
+def _expired(entry):
+    return time.time() > entry["deadline"]
+
+
+def _try_int(s):
+    try:
+        return int(s.strip())
+    except Exception:
+        return None
+
+
+def mark(b):
+    return "✅ ON" if b else "❌ OFF"
+
+
+def short(s, n=60):
+    s = str(s)
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def back_kb(target, label="« ʙᴀᴄᴋ"):
+    return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=target)]])
+
+
+async def safe_edit(query, text, markup=None, disable_preview=True):
+    try:
+        await query.message.edit_text(
+            text=text, reply_markup=markup, disable_web_page_preview=disable_preview
+        )
+    except MessageNotModified:
+        pass
 
 
 async def _upload_to_imgbb(client: Bot, msg: Message) -> str:
-    """
-    Uploads the sent photo to ImgBB using IMGBB_API_KEY and returns the hosted URL.
-    Falls back to Telegram file_id if IMGBB_API_KEY is not set or upload fails.
-    """
-    tg_file_id = msg.photo.file_id if msg.photo else None
+    tg_file_id = msg.photo.file_id if getattr(msg, "photo", None) else ""
     if not IMGBB_API_KEY:
-        return tg_file_id or ""
-
+        return tg_file_id
     tmp_path = None
     try:
         tmp_path = await client.download_media(msg)
         if not tmp_path or not os.path.exists(tmp_path):
-            return tg_file_id or ""
-
+            return tg_file_id
         async with aiohttp.ClientSession() as session:
             with open(tmp_path, "rb") as f:
                 data = aiohttp.FormData()
@@ -84,816 +103,862 @@ async def _upload_to_imgbb(client: Bot, msg: Message) -> str:
                 ) as resp:
                     payload = await resp.json(content_type=None)
                     if resp.status == 200 and payload.get("success"):
-                        url = (payload.get("data") or {}).get("url") or (payload.get("data") or {}).get("display_url")
-                        if url:
-                            return url
-    except Exception as e:
-        print(f"[{client.bot_id}] ImgBB upload error: {e}")
+                        info = payload.get("data") or {}
+                        return info.get("url") or info.get("display_url") or tg_file_id
+    except Exception:
+        pass
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
             except Exception:
                 pass
-
-    return tg_file_id or ""
-
-
-def _back(to: str = "settings", label: str = "◀️ Back"):
-    return InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data=to)]])
+    return tg_file_id
 
 
-async def _edit_or_send(target, text: str, reply_markup=None):
-    if isinstance(target, CallbackQuery):
-        try:
-            return await target.message.edit_text(
-                text, reply_markup=reply_markup, disable_web_page_preview=True,
-            )
-        except Exception:
-            try:
-                await target.message.delete()
-            except Exception:
-                pass
-            return await target.message.reply_text(
-                text, reply_markup=reply_markup, disable_web_page_preview=True,
-            )
-    return await target.reply_text(
-        text, reply_markup=reply_markup, disable_web_page_preview=True,
-    )
+async def _render_panel_by_key(client, key):
+    if key == "settings":
+        return await build_main_panel(client)
+    if key == "p_admin":
+        return await _admins_panel_text(client)
+    if key == "p_fsub":
+        return await _fsub_panel(client)
+    if key == "p_caption":
+        return await _caption_panel(client)
+    if key == "p_button":
+        return await _button_panel(client)
+    if key == "p_shortener":
+        return await _shortener_panel(client)
+    if key == "p_verification":
+        return await _verification_panel(client)
+    if key == "p_autodel":
+        return await _autodel_panel(client)
+    if key == "p_bans":
+        return await _bans_panel(client)
+    if key == "p_premium":
+        return await _premium_panel(client)
+    if key == "p_photo":
+        return await _photo_panel(client)
+    if key == "p_text":
+        return await _text_panel(client)
+    if key.startswith("p_pic_detail_"):
+        return await _photo_detail_panel(client, key.replace("p_pic_detail_", "", 1))
+    if key.startswith("p_txt_detail_"):
+        return await _text_detail_panel(client, key.replace("p_txt_detail_", "", 1))
+    if key == "p_stats":
+        return await _stats_panel(client)
+    if key == "fs_main":
+        return await _fs_main_panel(client)
+    if key == "fs_admin":
+        return await _fs_admins_panel(client)
+    if key == "fs_ban":
+        return await _fs_bans_panel(client)
+    if key == "fs_prem":
+        return await _fs_premium_panel(client)
+    return await build_main_panel(client)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN PANEL  (/settings)
+#  MAIN /settings PANEL  (3 buttons per row, short labels, Photo & Text)
 # ═══════════════════════════════════════════════════════════════════════
-async def _main_text(client: Bot) -> str:
-    db = client.db
-    del_t = await db.get_del_timer()
-    fs_t = await db.get_fs_timer()
-    protect = await db.get_protect_content()
-    btn = await db.get_button()
-    short_on = await db.get_shortner_status()
-    ver_on = await db.verification_status()
-    bp = await db.get_bypass_cfg()
-    fsub = await db.get_fsub_stats()
-    admins = await db.get_all_admins()
-
-    return (
-        f"<b>⚙️ BOT SETTINGS</b>  <code>({client.bot_id})</code>\n\n"
-        f"<b>• Auto-Delete:</b> {get_exp_time(del_t) if del_t else 'OFF ❌'}\n"
-        f"<b>• FSub Expiry:</b> {get_exp_time(fs_t) if fs_t else 'OFF ❌'}\n"
-        f"<b>• Protect Content:</b> {_on_off(protect)}\n"
-        f"<b>• Channel Button:</b> {_on_off(btn['enabled'])}\n"
-        f"<b>• Shortener:</b> {_on_off(short_on)}\n"
-        f"<b>• Verification:</b> {_on_off(ver_on)}\n"
-        f"<b>• Bypass Timings:</b> TTL <code>{bp['token_ttl']}s</code> | Min <code>{bp['min_seconds']}s</code>\n"
-        f"<b>• Force-Sub Channels:</b> {fsub['enabled']}/{fsub['total']} active\n"
-        f"<b>• Admins:</b> {len(admins)}"
+async def build_main_panel(client):
+    protect_on = await client.db.get_protect_content()
+    text = (
+        f"<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs</b> <code>({client.bot_id})</code>\n\n"
+        "<blockquote>Tᴀᴘ sᴇᴄᴛɪᴏɴ ᴛᴏ ᴍᴀɴᴀɢᴇ.</blockquote>"
     )
-
-
-def _main_markup() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⏱ Auto-Delete", callback_data="p_del"),
-         InlineKeyboardButton("⏳ FSub Expiry", callback_data="p_fsexp")],
-        [InlineKeyboardButton("🔒 Protect Content", callback_data="p_protect"),
-         InlineKeyboardButton("🔘 Channel Button", callback_data="p_btn")],
-        [InlineKeyboardButton("🔗 Shortener", callback_data="p_short"),
-         InlineKeyboardButton("🛡 Verification", callback_data="p_verify")],
-        [InlineKeyboardButton("🚨 Bypass", callback_data="p_bypass"),
-         InlineKeyboardButton("📢 Force-Sub", callback_data="p_fsub")],
-        [InlineKeyboardButton("🖼 Photo", callback_data="p_photo_menu"),
-         InlineKeyboardButton("📝 Text", callback_data="p_text_menu")],
-        [InlineKeyboardButton("💎 Premium URL", callback_data="p_premurl"),
-         InlineKeyboardButton("💬 Caption", callback_data="p_caption")],
-        [InlineKeyboardButton("👮 Admins", callback_data="p_admins"),
-         InlineKeyboardButton("🔄 Refresh", callback_data="settings")],
-        [InlineKeyboardButton("✖ Close", callback_data="close")],
-    ])
+    kb = [
+        [InlineKeyboardButton("👤 Aᴅᴍ",  callback_data="p_admin"),
+         InlineKeyboardButton("📢 Fsᴜʙ", callback_data="p_fsub"),
+         InlineKeyboardButton("📝 Cᴀᴘ",  callback_data="p_caption")],
+        [InlineKeyboardButton("🔘 Bᴛɴ",   callback_data="p_button"),
+         InlineKeyboardButton("🔗 Sʜʀ",   callback_data="p_shortener"),
+         InlineKeyboardButton("✅ Vᴇʀ",   callback_data="p_verification")],
+        [InlineKeyboardButton("⏱ Dᴇʟ",   callback_data="p_autodel"),
+         InlineKeyboardButton("🚫 Bᴀɴ",   callback_data="p_bans"),
+         InlineKeyboardButton("💎 Pʀᴇᴍ",  callback_data="p_premium")],
+        [InlineKeyboardButton("🖼 Pʜᴏ",   callback_data="p_photo"),
+         InlineKeyboardButton("📄 Txᴛ",   callback_data="p_text"),
+         InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats")],
+        [InlineKeyboardButton(
+            f"🛡 Pʀᴏᴛ: {mark(protect_on)}",
+            callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
+         InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 @Bot.on_message(filters.command("settings") & filters.private & admin)
 async def settings_cmd(client: Bot, message: Message):
-    await message.reply_text(
-        await _main_text(client), reply_markup=_main_markup(),
-    )
-
-
-@Bot.on_callback_query(filters.regex("^settings$") & admin)
-async def settings_home_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _edit_or_send(query, await _main_text(client), _main_markup())
+    text, kb = await build_main_panel(client)
+    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  BYPASS TIMINGS  (per-bot token_ttl & min_seconds)
+#  ADMINS (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_bypass(client: Bot, target):
-    bp = await client.get_bypass_cfg()
+async def _admins_panel_text(client):
+    admins = await client.db.get_all_admins()
+    body = "\n".join(f"• <code>{a}</code>" for a in admins) or "<i>— none —</i>"
     text = (
-        f"<b>🚨 BYPASS TIMINGS</b>  <code>({client.bot_id})</code>\n\n"
-        f"<b>• Token TTL:</b> <code>{bp['token_ttl']}s</code> ({get_exp_time(bp['token_ttl'])})\n"
-        f"<b>• Min Seconds:</b> <code>{bp['min_seconds']}s</code>\n\n"
-        "<i>Applies to both shortener and verification tokens for this bot.</i>"
+        f"<b>👤 Aᴅᴍɪɴs ({len(admins)})</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>{body}</blockquote>\n\n"
+        f"<i>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</i>"
     )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("⌛ Set Token TTL", callback_data="p_bp_ttl"),
-         InlineKeyboardButton("⚡ Set Min Seconds", callback_data="p_bp_min")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_bypass$") & admin)
-async def bypass_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_bypass(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_bp_ttl$") & admin)
-async def bypass_ttl_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send new Token TTL in seconds (e.g. <code>660</code> or <code>10m</code>):",
-        "p_bypass",
-    )
-    if val is None:
-        return
-    sec = parse_duration(val)
-    if sec is None or sec <= 0:
-        await query.message.reply_text(
-            "❌ Invalid duration. Use a positive number or suffix like <code>10m</code>.",
-            reply_markup=_back("p_bypass"),
-        )
-        return
-    await client.db.set_bypass_ttl(sec)
-    await _show_bypass(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_bp_min$") & admin)
-async def bypass_min_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send new Minimum Seconds required before completing link (e.g. <code>60</code>):",
-        "p_bypass",
-    )
-    if val is None:
-        return
-    sec = parse_duration(val)
-    if sec is None or sec < 0:
-        await query.message.reply_text(
-            "❌ Invalid value. Send <code>0</code> or a positive number of seconds.",
-            reply_markup=_back("p_bypass"),
-        )
-        return
-    await client.db.set_bypass_min_seconds(sec)
-    await _show_bypass(client, query)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  PHOTO MENU  ->  [start] [fsub] [shortner]  ->  [Edit] [Default] [None]
-# ═══════════════════════════════════════════════════════════════════════
-async def _show_photo_menu(client: Bot, target):
-    lines = [f"<b>🖼 PHOTO SETTINGS</b>  <code>({client.bot_id})</code>\n"]
-    for key, label in _PHOTO_TARGETS:
-        mode, val = await client.resolve_media(key)
-        status = f"CUSTOM ({_short_url(val)})" if mode == "custom" else (
-            "NONE (Text fallback)" if mode == "none" else f"DEFAULT ({_short_url(val)})"
-        )
-        lines.append(f"<b>• {label}:</b> <code>{status}</code>")
-
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("start", callback_data="p_pic_start_pic"),
-         InlineKeyboardButton("fsub", callback_data="p_pic_force_pic"),
-         InlineKeyboardButton("shortner", callback_data="p_pic_shortener_pic")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, "\n".join(lines), kb)
-
-
-async def _show_photo_detail(client: Bot, target, key: str):
-    short_name = dict(_PHOTO_TARGETS).get(key, key)
-    mode, val = await client.resolve_media(key)
-    default_val = client._cfg.get(key) or _DEFAULTS.get(key, "Not Set")
-
-    if mode == "custom":
-        current_line = f"<b>Current Photo:</b> Custom — <code>{val}</code>"
-    elif mode == "none":
-        current_line = "<b>Current Photo:</b> None (sends text message instead)"
-    else:
-        current_line = f"<b>Current Photo:</b> Default — <code>{val or default_val}</code>"
-
-    text = (
-        f"<b>🖼 PHOTO: {short_name}</b>  <code>({client.bot_id})</code>\n\n"
-        f"{current_line}\n"
-        f"<b>Default Value:</b> <code>{default_val}</code>"
-    )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✏️ Edit", callback_data=f"p_pic_edit_{key}"),
-         InlineKeyboardButton("♻️ Default", callback_data=f"p_pic_def_{key}"),
-         InlineKeyboardButton("🚫 None", callback_data=f"p_pic_none_{key}")],
-        [InlineKeyboardButton("◀️ Back", callback_data="p_photo_menu")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_photo_menu$") & admin)
-async def photo_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_photo_menu(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_pic_(start_pic|force_pic|shortener_pic)$") & admin)
-async def photo_detail_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    key = query.data.replace("p_pic_", "", 1)
-    await _show_photo_detail(client, query, key)
-
-
-@Bot.on_callback_query(filters.regex("^p_pic_edit_(start_pic|force_pic|shortener_pic)$") & admin)
-async def photo_edit_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    key = query.data.replace("p_pic_edit_", "", 1)
-    msg = await ask_photo(
-        client, query.message.chat.id, query.from_user.id,
-        f"Send a photo for <code>{key}</code> (it will be uploaded to ImgBB):",
-        f"p_pic_{key}",
-    )
-    if msg is None:
-        return
-    saved_val = await _upload_to_imgbb(client, msg)
-    if not saved_val:
-        await query.message.reply_text(
-            "❌ Could not process photo. Try again.",
-            reply_markup=_back(f"p_pic_{key}"),
-        )
-        return
-    client.photo_cache.pop(saved_val, None)
-    await client.db.set_media_custom(key, saved_val)
-    await _show_photo_detail(client, query, key)
-
-
-@Bot.on_callback_query(filters.regex("^p_pic_def_(start_pic|force_pic|shortener_pic)$") & admin)
-async def photo_default_cb(client: Bot, query: CallbackQuery):
-    await query.answer("Restored to default.")
-    key = query.data.replace("p_pic_def_", "", 1)
-    default_val = client._cfg.get(key) or _DEFAULTS.get(key, "")
-    client.photo_cache.pop(default_val, None)
-    await client.db.set_media_default(key, default_val)
-    await _show_photo_detail(client, query, key)
-
-
-@Bot.on_callback_query(filters.regex("^p_pic_none_(start_pic|force_pic|shortener_pic)$") & admin)
-async def photo_none_cb(client: Bot, query: CallbackQuery):
-    await query.answer("Set to None (text mode).")
-    key = query.data.replace("p_pic_none_", "", 1)
-    await client.db.set_media_none(key)
-    await _show_photo_detail(client, query, key)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  TEXT MENU  ->  all 7 keys  ->  [Edit] [Default] (no None)
-# ═══════════════════════════════════════════════════════════════════════
-async def _show_text_menu(client: Bot, target):
-    lines = [f"<b>📝 TEXT SETTINGS</b>  <code>({client.bot_id})</code>\n"]
-    for key, label in _TEXT_TARGETS:
-        entry = await client.db.get_text_entry(
-            key, fallback_default=client._cfg.get(key) or _DEFAULTS.get(key, ""),
-        )
-        mode_tag = "CUSTOM" if entry.get("mode") == "custom" else "DEFAULT"
-        active_txt = await client.resolve_text(key)
-        lines.append(f"<b>• {label}</b> [<code>{mode_tag}</code>]: <i>{_text_preview(active_txt)}</i>")
-
-    rows = [
-        [InlineKeyboardButton("start", callback_data="p_txt_item_start"),
-         InlineKeyboardButton("fsub", callback_data="p_txt_item_fsub"),
-         InlineKeyboardButton("short", callback_data="p_txt_item_short")],
-        [InlineKeyboardButton("non_short", callback_data="p_txt_item_non_short"),
-         InlineKeyboardButton("fallback", callback_data="p_txt_item_fallback")],
-        [InlineKeyboardButton("about", callback_data="p_txt_item_about"),
-         InlineKeyboardButton("help", callback_data="p_txt_item_help")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
+    kb = [
+        [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_admin_add"),
+         InlineKeyboardButton("➖ Rᴇᴍ", callback_data="p_admin_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
-    await _edit_or_send(target, "\n".join(lines), InlineKeyboardMarkup(rows))
+    return text, InlineKeyboardMarkup(kb)
 
 
-async def _show_text_detail(client: Bot, target, key: str):
-    short_name = next((s for k, s in _TEXT_TARGETS if k == key), key)
-    entry = await client.db.get_text_entry(
-        key, fallback_default=client._cfg.get(key) or _DEFAULTS.get(key, ""),
+# ═══════════════════════════════════════════════════════════════════════
+#  FORCE-SUB
+# ═══════════════════════════════════════════════════════════════════════
+async def _fsub_panel(client):
+    channels = await client.db.show_channels()
+    fs_t = await client.db.get_fs_timer()
+    fs_on = fs_t > 0
+    fs_saved = await client.db.get_fs_timer_saved()
+
+    if not channels:
+        body = "<i>— no channels —</i>"
+    else:
+        lines = []
+        for cid in channels:
+            try:
+                chat = await client.get_chat(cid)
+                mode = await client.db.get_channel_mode(cid)
+                tag = "🟢 ON " if mode == "on" else "🔴 OFF"
+                lines.append(f"{tag} · <b>{chat.title}</b> · <code>{cid}</code>")
+            except Exception:
+                lines.append(f"⚠️ <code>{cid}</code> (unavailable)")
+        body = "\n".join(lines)
+
+    fs_detail = (
+        f"✅ ON — expires in <b>{fs_t}s</b> ({get_exp_time(fs_t)})."
+        if fs_on else
+        f"❌ OFF — never expires.\n   <i>Saved: {fs_saved}s ({get_exp_time(fs_saved)})</i>"
     )
-    mode_tag = "CUSTOM" if entry.get("mode") == "custom" else "DEFAULT"
-    active_txt = await client.resolve_text(key)
-    default_txt = client._cfg.get(key) or _DEFAULTS.get(key, "")
 
     text = (
-        f"<b>📝 TEXT: {short_name}</b> (<code>{key}</code>)\n"
-        f"<b>Status:</b> <code>{mode_tag}</code>\n\n"
-        f"<b>Active Text:</b>\n<blockquote>{active_txt}</blockquote>\n\n"
-        f"<b>Default Text:</b>\n<blockquote>{default_txt}</blockquote>"
+        f"<b>📢 Fᴏʀᴄᴇ-Sᴜʙ ({len(channels)})</b>\n\n"
+        f"<blockquote expandable>{body}</blockquote>\n\n"
+        f"🟢 Rᴇǫᴜᴇsᴛ ON · 🔴 Rᴇǫᴜᴇsᴛ OFF\n\n"
+        f"<b>⏳ Exᴘɪʀʏ</b>\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(fs_on)}\n"
+        f"<b>Tɪᴍᴇʀ:</b> <code>{fs_t}s</code> (<code>{get_exp_time(fs_t)}</code>)\n\n"
+        f"{fs_detail}\n"
+        f"<b>Rᴀɴɢᴇ:</b> <code>60s</code>–<code>79200s</code></blockquote>"
     )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("✏️ Edit", callback_data=f"p_txt_edit_{short_name}"),
-         InlineKeyboardButton("♻️ Default", callback_data=f"p_txt_def_{short_name}")],
-        [InlineKeyboardButton("◀️ Back", callback_data="p_text_menu")],
-    ])
-    await _edit_or_send(target, text, kb)
 
-
-@Bot.on_callback_query(filters.regex("^p_text_menu$") & admin)
-async def text_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_text_menu(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_txt_item_(start|fsub|short|non_short|fallback|about|help)$") & admin)
-async def text_detail_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    short_name = query.data.replace("p_txt_item_", "", 1)
-    key = _TEXT_SHORT_TO_KEY[short_name]
-    await _show_text_detail(client, query, key)
-
-
-@Bot.on_callback_query(filters.regex("^p_txt_edit_(start|fsub|short|non_short|fallback|about|help)$") & admin)
-async def text_edit_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    short_name = query.data.replace("p_txt_edit_", "", 1)
-    key = _TEXT_SHORT_TO_KEY[short_name]
-    new_val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        f"Send new HTML text for <code>{key}</code>:",
-        f"p_txt_item_{short_name}",
-    )
-    if new_val is None:
-        return
-    await client.db.set_text_custom(key, new_val)
-    await _show_text_detail(client, query, key)
-
-
-@Bot.on_callback_query(filters.regex("^p_txt_def_(start|fsub|short|non_short|fallback|about|help)$") & admin)
-async def text_default_cb(client: Bot, query: CallbackQuery):
-    await query.answer("Restored to default.")
-    short_name = query.data.replace("p_txt_def_", "", 1)
-    key = _TEXT_SHORT_TO_KEY[short_name]
-    await client.db.set_text_default(key)
-    await _show_text_detail(client, query, key)
+    kb = [
+        [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_fsub_add"),
+         InlineKeyboardButton("➖ Rᴇᴍ", callback_data="p_fsub_rm"),
+         InlineKeyboardButton("🔀 Mᴏᴅᴇ", callback_data="p_fsub_mode")],
+        [InlineKeyboardButton(
+            "❌ Oꜰꜰ" if fs_on else "✅ Oɴ",
+            callback_data=f"toggle_fs_timer_{'off' if fs_on else 'on'}"),
+         InlineKeyboardButton("✏️ Tɪᴍᴇ", callback_data="p_fs_set")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  AUTO-DELETE
+#  CAPTION
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_del(client: Bot, target):
-    cur = await client.db.get_del_timer()
-    saved = await client.db.get_del_timer_saved()
-    on = cur > 0
+async def _caption_panel(client):
+    cap = await client.db.get_custom_caption()
+    hide = await client.db.get_hide_caption()
+    preview = short(cap, 120) if cap else "<i>— not set —</i>"
     text = (
-        f"<b>⏱ AUTO-DELETE</b>\n\n"
-        f"<b>Status:</b> {_on_off(on)}\n"
-        f"<b>Current:</b> {get_exp_time(cur) if on else 'OFF'}\n"
-        f"<b>Saved Timer:</b> {get_exp_time(saved)}"
+        f"<b>📝 Cᴀᴘᴛɪᴏɴ</b>\n\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(not hide)}\n"
+        f"<b>Cᴜʀʀᴇɴᴛ:</b>\n<code>{preview}</code></blockquote>\n\n"
+        f"✅ ON → custom caption appended.\n"
+        f"❌ OFF → original caption only."
     )
-    toggle = InlineKeyboardButton(
-        "Turn OFF" if on else "Turn ON",
-        callback_data=f"p_del_{'off' if on else 'on'}",
-    )
-    kb = InlineKeyboardMarkup([
-        [toggle, InlineKeyboardButton("Set Timer", callback_data="p_del_set")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_del$") & admin)
-async def del_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_del(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_del_(on|off)$") & admin)
-async def del_toggle_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await client.db.toggle_auto_delete(query.data.endswith("_on"))
-    await _show_del(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_del_set$") & admin)
-async def del_set_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send auto-delete time in seconds (or <code>0</code> to disable):", "p_del",
-    )
-    if val is None:
-        return
-    sec = parse_duration(val)
-    if sec is None or sec < 0:
-        await query.message.reply_text("❌ Invalid time.", reply_markup=_back("p_del"))
-        return
-    await client.db.set_del_timer(sec)
-    await _show_del(client, query)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  FSUB EXPIRY
-# ═══════════════════════════════════════════════════════════════════════
-async def _show_fsexp(client: Bot, target):
-    cur = await client.db.get_fs_timer()
-    saved = await client.db.get_fs_timer_saved()
-    on = cur > 0
-    text = (
-        f"<b>⏳ FSUB LINK EXPIRY</b>\n\n"
-        f"<b>Status:</b> {_on_off(on)}\n"
-        f"<b>Current:</b> {get_exp_time(cur) if on else 'OFF'}\n"
-        f"<b>Saved Timer:</b> {get_exp_time(saved)}"
-    )
-    toggle = InlineKeyboardButton(
-        "Turn OFF" if on else "Turn ON",
-        callback_data=f"p_fsexp_{'off' if on else 'on'}",
-    )
-    kb = InlineKeyboardMarkup([
-        [toggle, InlineKeyboardButton("Set Timer", callback_data="p_fsexp_set")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_fsexp$") & admin)
-async def fsexp_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_fsexp(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_fsexp_(on|off)$") & admin)
-async def fsexp_toggle_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await client.db.toggle_fs_timer(query.data.endswith("_on"))
-    await _show_fsexp(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_fsexp_set$") & admin)
-async def fsexp_set_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send invite link expiry in seconds (or <code>0</code> for no expiry):", "p_fsexp",
-    )
-    if val is None:
-        return
-    sec = parse_duration(val)
-    if sec is None or sec < 0:
-        await query.message.reply_text("❌ Invalid time.", reply_markup=_back("p_fsexp"))
-        return
-    await client.db.set_fs_timer(sec)
-    await _show_fsexp(client, query)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  PROTECT CONTENT
-# ═══════════════════════════════════════════════════════════════════════
-@Bot.on_callback_query(filters.regex("^p_protect$") & admin)
-async def protect_cb(client: Bot, query: CallbackQuery):
-    cur = await client.db.get_protect_content()
-    await client.db.set_protect_content(not cur)
-    await query.answer(f"Protect content: {_on_off(not cur)}")
-    await _edit_or_send(query, await _main_text(client), _main_markup())
+    kb = [
+        [InlineKeyboardButton(f"🙈 Hɪᴅᴇ: {mark(hide)}",
+                              callback_data=f"toggle_hidecap_{'off' if hide else 'on'}")],
+        [InlineKeyboardButton("✏️ Sᴇᴛ", callback_data="p_caption_set"),
+         InlineKeyboardButton("🗑 Cʟᴇᴀʀ", callback_data="p_caption_clear")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
 #  CHANNEL BUTTON
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_btn(client: Bot, target):
-    btn = await client.db.get_button()
-    on = btn["enabled"]
+async def _button_panel(client):
+    data = await client.db.get_button()
+    on = data["enabled"]
     text = (
-        f"<b>🔘 CHANNEL BUTTON</b>\n\n"
-        f"<b>Status:</b> {_on_off(on)}\n"
-        f"<b>Text:</b> {btn['text']}\n"
-        f"<b>URL:</b> <code>{btn['url']}</code>"
+        f"<b>🔘 Bᴜᴛᴛᴏɴ</b>\n\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
+        f"<b>Tᴇxᴛ:</b> <code>{data['text']}</code>\n"
+        f"<b>URL:</b> <code>{data['url']}</code></blockquote>"
     )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Turn OFF" if on else "Turn ON", callback_data=f"p_btn_{'off' if on else 'on'}"),
-         InlineKeyboardButton("Set Button", callback_data="p_btn_set")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_btn$") & admin)
-async def btn_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_btn(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_btn_(on|off)$") & admin)
-async def btn_toggle_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await client.db.toggle_button(query.data.endswith("_on"))
-    await _show_btn(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_btn_set$") & admin)
-async def btn_set_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    chat_id, uid = query.message.chat.id, query.from_user.id
-    label = await ask_input(client, chat_id, uid, "Send button text:", "p_btn")
-    if label is None:
-        return
-    url = await ask_input(client, chat_id, uid, "Send button URL (https://... or tg://...):", "p_btn")
-    if url is None:
-        return
-    if not url.startswith(("https://", "http://", "tg://")):
-        await query.message.reply_text("❌ URL must start with https://, http://, or tg://", reply_markup=_back("p_btn"))
-        return
-    await client.db.set_button(label.strip(), url.strip())
-    await _show_btn(client, query)
+    kb = [
+        [InlineKeyboardButton(f"🔘 {mark(on)}",
+                              callback_data=f"toggle_button_{'off' if on else 'on'}"),
+         InlineKeyboardButton("✏️ Sᴇᴛ", callback_data="p_button_set")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
 #  SHORTENER
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_short(client: Bot, target):
+async def _shortener_panel(client):
     cfg = await client.db.get_shortener_cfg()
-    on = cfg["enabled"]
+    on = await client.db.get_shortner_status()
     text = (
-        f"<b>🔗 SHORTENER</b>\n\n"
-        f"<b>Status:</b> {_on_off(on)}\n"
-        f"<b>URL:</b> <code>{_short_url(cfg['url'])}</code>\n"
-        f"<b>API:</b> <code>{_short_url(cfg['api'])}</code>\n"
-        f"<b>Tutorial:</b> <code>{_short_url(cfg['tutorial'])}</code>"
+        f"<b>🔗 Sʜᴏʀᴛᴇɴᴇʀ</b>\n\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
+        f"<b>API:</b> <code>{cfg['api']}</code>\n"
+        f"<b>URL:</b> <code>{cfg['url']}</code>\n"
+        f"<b>Tᴜᴛ:</b> <code>{cfg['tutorial']}</code></blockquote>"
     )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Turn OFF" if on else "Turn ON", callback_data=f"p_short_{'off' if on else 'on'}"),
-         InlineKeyboardButton("Set URL & API", callback_data="p_short_set")],
-        [InlineKeyboardButton("Set Tutorial", callback_data="p_short_tut")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_short$") & admin)
-async def short_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_short(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_short_(on|off)$") & admin)
-async def short_toggle_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await client.db.toggle_shortner(query.data.endswith("_on"))
-    await _show_short(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_short_set$") & admin)
-async def short_set_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    chat_id, uid = query.message.chat.id, query.from_user.id
-    url = await ask_input(client, chat_id, uid, "Send shortener domain (e.g. <code>shrinkearn.com</code>):", "p_short")
-    if url is None:
-        return
-    api = await ask_input(client, chat_id, uid, "Send shortener API key:", "p_short")
-    if api is None:
-        return
-    clean_url = url.strip().removeprefix("https://").removeprefix("http://").rstrip("/")
-    await client.db.set_shortener_cfg(api.strip(), clean_url)
-    await _show_short(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_short_tut$") & admin)
-async def short_tut_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    tut = await ask_input(client, query.message.chat.id, query.from_user.id, "Send tutorial link URL:", "p_short")
-    if tut is None:
-        return
-    await client.db.set_tutorial(tut.strip())
-    await _show_short(client, query)
+    kb = [
+        [InlineKeyboardButton(f"🔗 {mark(on)}",
+                              callback_data=f"toggle_shortner_{'off' if on else 'on'}"),
+         InlineKeyboardButton("✏️ API+URL", callback_data="p_shtr_api"),
+         InlineKeyboardButton("🎓 Tᴜᴛ", callback_data="p_shtr_tut")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
 #  VERIFICATION
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_verify(client: Bot, target):
+async def _verification_panel(client):
     cfg = await client.db.get_verification_cfg()
-    on = cfg["enabled"]
+    on = await client.db.verification_status()
+    expiry = await client.db.get_verify_expire()
     text = (
-        f"<b>🛡 VERIFICATION</b>\n\n"
-        f"<b>Status:</b> {_on_off(on)}\n"
-        f"<b>URL:</b> <code>{_short_url(cfg['url'])}</code>\n"
-        f"<b>API:</b> <code>{_short_url(cfg['api'])}</code>\n"
-        f"<b>Duration:</b> {get_exp_time(cfg['duration'])}"
+        f"<b>✅ Vᴇʀɪꜰɪᴄᴀᴛɪᴏɴ</b>\n\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
+        f"<b>API:</b> <code>{cfg['api']}</code>\n"
+        f"<b>URL:</b> <code>{cfg['url']}</code>\n"
+        f"<b>Tᴜᴛ:</b> <code>{cfg['tutorial']}</code>\n"
+        f"<b>Exᴘɪʀʏ:</b> <code>{get_exp_time(expiry)}</code> (<code>{expiry}s</code>)</blockquote>"
     )
-    kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("Turn OFF" if on else "Turn ON", callback_data=f"p_ver_{'off' if on else 'on'}"),
-         InlineKeyboardButton("Set URL & API", callback_data="p_ver_set")],
-        [InlineKeyboardButton("Set Duration", callback_data="p_ver_dur")],
-        [InlineKeyboardButton("◀️ Back", callback_data="settings")],
-    ])
-    await _edit_or_send(target, text, kb)
-
-
-@Bot.on_callback_query(filters.regex("^p_verify$") & admin)
-async def verify_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_verify(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_ver_(on|off)$") & admin)
-async def verify_toggle_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await client.db.toggle_verification(query.data.endswith("_on"))
-    await _show_verify(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_ver_set$") & admin)
-async def verify_set_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    chat_id, uid = query.message.chat.id, query.from_user.id
-    url = await ask_input(client, chat_id, uid, "Send verification shortener domain:", "p_verify")
-    if url is None:
-        return
-    api = await ask_input(client, chat_id, uid, "Send verification shortener API key:", "p_verify")
-    if api is None:
-        return
-    clean_url = url.strip().removeprefix("https://").removeprefix("http://").rstrip("/")
-    await client.db.set_verification_cfg(api.strip(), clean_url)
-    await _show_verify(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_ver_dur$") & admin)
-async def verify_dur_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    val = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send verification duration (e.g. <code>24h</code> or <code>86400</code>):", "p_verify",
-    )
-    if val is None:
-        return
-    sec = parse_duration(val)
-    if not sec or sec <= 0:
-        await query.message.reply_text("❌ Invalid duration.", reply_markup=_back("p_verify"))
-        return
-    await client.db.set_verify_expire(sec)
-    await _show_verify(client, query)
+    kb = [
+        [InlineKeyboardButton(f"✅ {mark(on)}",
+                              callback_data=f"toggle_verification_{'off' if on else 'on'}"),
+         InlineKeyboardButton("✏️ API+URL", callback_data="p_vry_api"),
+         InlineKeyboardButton("🎓 Tᴜᴛ", callback_data="p_vry_tut")],
+        [InlineKeyboardButton("⏱ Exᴘɪʀʏ", callback_data="p_vry_exp"),
+         InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  FORCE-SUB CHANNELS
+#  AUTO-DELETE
 # ═══════════════════════════════════════════════════════════════════════
-async def _show_fsub(client: Bot, target):
+async def _autodel_panel(client):
+    on = await client.db.get_auto_delete_status()
+    t = await client.db.get_del_timer()
+    saved = await client.db.get_del_timer_saved()
+    detail = (
+        f"✅ ON — deleted after <b>{t}s</b> ({get_exp_time(t)})."
+        if on else
+        f"❌ OFF — never deleted.\n   <i>Saved: {saved}s ({get_exp_time(saved)})</i>"
+    )
+    text = (
+        f"<b>⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ</b>\n\n"
+        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
+        f"<b>Tɪᴍᴇʀ:</b> <code>{t}s</code> (<code>{get_exp_time(t)}</code>)</blockquote>\n\n"
+        f"{detail}\n<b>Rᴀɴɢᴇ:</b> <code>60s</code>–<code>79200s</code>"
+    )
+    kb = [
+        [InlineKeyboardButton(
+            "❌ Oꜰꜰ" if on else "✅ Oɴ",
+            callback_data=f"toggle_auto_delete_{'off' if on else 'on'}"),
+         InlineKeyboardButton("✏️ Tɪᴍᴇ", callback_data="p_dlt_set")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  BANS (per-bot)
+# ═══════════════════════════════════════════════════════════════════════
+async def _bans_panel(client):
+    banned = await client.db.get_ban_users()
+    text = (
+        f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Lɪsᴛ", callback_data="p_ban_list"),
+         InlineKeyboardButton("➕ Bᴀɴ", callback_data="p_ban_add"),
+         InlineKeyboardButton("➖ Uɴʙᴀɴ", callback_data="p_ban_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+BAN_SPLIT_LIMIT = 50
+
+
+async def _send_ban_list(client, chat_id: int, reply_to: int = None):
+    banned = await client.db.get_ban_users()
+    if not banned:
+        return await client.send_message(
+            chat_id, "<b>🚫 Bᴀɴ Lɪsᴛ</b>\n\n<i>— empty —</i>",
+            reply_to_message_id=reply_to,
+        )
+    lines = []
+    for i, uid in enumerate(banned, 1):
+        try:
+            u = await client.get_users(uid)
+            name = f"{u.first_name or ''} {u.last_name or ''}".strip() or "?"
+            user = f"@{u.username}" if u.username else "—"
+            lines.append(f"{i}. {uid}  |  {name}  |  {user}")
+        except Exception:
+            lines.append(f"{i}. {uid}  |  (unresolved)")
+
+    if len(banned) <= BAN_SPLIT_LIMIT:
+        body = "\n".join(f"<code>{l}</code>" for l in lines)
+        return await client.send_message(
+            chat_id,
+            f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b>\n\n<blockquote expandable>{body}</blockquote>",
+            reply_to_message_id=reply_to,
+        )
+
+    fname = f"banlist_{int(time.time())}.txt"
+    with open(fname, "w", encoding="utf-8") as f:
+        f.write(f"Ban list — {len(banned)} users\nGenerated: {datetime.now().isoformat()}\n\n")
+        f.write("\n".join(lines))
+    await client.send_document(
+        chat_id, fname,
+        caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>",
+        reply_to_message_id=reply_to,
+    )
+    try:
+        os.remove(fname)
+    except Exception:
+        pass
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PREMIUM (per-bot — List / Add / Remove / Buy URL)
+# ═══════════════════════════════════════════════════════════════════════
+async def _premium_panel(client):
+    count = await client.prem.count_premium_users()
+    url = await client.db.get_premium_url()
+    text = (
+        f"<b>💎 Pʀᴇᴍɪᴜᴍ ({count})</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>\n\n"
+        f"<b>🔗 Bᴜʏ URL:</b>\n<code>{url}</code>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Lɪsᴛ", callback_data="p_prem_list"),
+         InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_prem_add"),
+         InlineKeyboardButton("➖ Rᴇᴍ", callback_data="p_prem_rm")],
+        [InlineKeyboardButton("✏️ Bᴜʏ URL", callback_data="p_prem_url"),
+         InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PHOTO & TEXT MENUS (per-bot)
+# ═══════════════════════════════════════════════════════════════════════
+async def _photo_panel(client):
+    lines = []
+    for key, label in _PHOTO_TARGETS:
+        mode, val = await client.resolve_media(key)
+        lines.append(f"• <b>{label}:</b> <code>{mode}</code> ({short(val, 28)})")
+    text = (
+        f"<b>🖼 Pʜᴏᴛᴏs</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>" + "\n".join(lines) + "</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("Sᴛᴀʀᴛ", callback_data="p_pic_detail_start_pic"),
+         InlineKeyboardButton("Fsᴜʙ", callback_data="p_pic_detail_force_pic"),
+         InlineKeyboardButton("Sʜʀ", callback_data="p_pic_detail_shortener_pic")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _photo_detail_panel(client, key):
+    mode, val = await client.resolve_media(key)
+    default_val = client._cfg.get(key) or _DEFAULTS.get(key, "Not Set")
+    text = (
+        f"<b>🖼 Pʜᴏᴛᴏ: <code>{key}</code></b>\n\n"
+        f"<blockquote><b>Mᴏᴅᴇ:</b> <code>{mode}</code>\n"
+        f"<b>Cᴜʀʀᴇɴᴛ:</b> <code>{short(val, 60)}</code>\n"
+        f"<b>Dᴇꜰᴀᴜʟᴛ:</b> <code>{short(default_val, 60)}</code></blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("✏️ Eᴅɪᴛ", callback_data=f"p_pic_edit_{key}"),
+         InlineKeyboardButton("♻️ Dᴇꜰ", callback_data=f"p_pic_def_{key}"),
+         InlineKeyboardButton("🚫 Nᴏɴᴇ", callback_data=f"p_pic_none_{key}")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_photo")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _text_panel(client):
+    lines = []
+    for key, label in _TEXT_TARGETS:
+        active_txt = await client.resolve_text(key)
+        lines.append(f"• <b>{label}:</b> <i>{short(active_txt, 32)}</i>")
+    text = (
+        f"<b>📄 Tᴇxᴛs</b> <code>({client.bot_id})</code>\n\n"
+        f"<blockquote>" + "\n".join(lines) + "</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("Sᴛᴀʀᴛ", callback_data="p_txt_detail_start"),
+         InlineKeyboardButton("Fsᴜʙ", callback_data="p_txt_detail_fsub"),
+         InlineKeyboardButton("Sʜʀ", callback_data="p_txt_detail_short")],
+        [InlineKeyboardButton("Nᴏɴ-Sʜʀ", callback_data="p_txt_detail_non_short"),
+         InlineKeyboardButton("Fᴀʟʟʙᴀᴄᴋ", callback_data="p_txt_detail_fallback")],
+        [InlineKeyboardButton("Aʙᴏᴜᴛ", callback_data="p_txt_detail_about"),
+         InlineKeyboardButton("Hᴇʟᴘ", callback_data="p_txt_detail_help"),
+         InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _text_detail_panel(client, short_name):
+    key = _TEXT_SHORT_TO_KEY.get(short_name, short_name)
+    active_txt = await client.resolve_text(key)
+    default_txt = client._cfg.get(key) or _DEFAULTS.get(key, "")
+    text = (
+        f"<b>📄 Tᴇxᴛ: <code>{key}</code></b>\n\n"
+        f"<b>Aᴄᴛɪᴠᴇ:</b>\n<blockquote>{short(active_txt, 250)}</blockquote>\n\n"
+        f"<b>Dᴇꜰᴀᴜʟᴛ:</b>\n<blockquote>{short(default_txt, 200)}</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("✏️ Eᴅɪᴛ", callback_data=f"p_txt_edit_{short_name}"),
+         InlineKeyboardButton("♻️ Dᴇꜰᴀᴜʟᴛ", callback_data=f"p_txt_def_{short_name}")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_text")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  STATS
+# ═══════════════════════════════════════════════════════════════════════
+async def _stats_panel(client):
+    users = await client.db.full_userbase()
+    admins = await client.db.get_all_admins()
+    banned = await client.db.get_ban_users()
     channels = await client.db.show_channels()
-    lines = [f"<b>📢 FORCE-SUB CHANNELS</b> ({len(channels)})\n"]
-    rows = []
-    for cid in channels:
-        mode = await client.db.get_channel_mode(cid)
+    fsub_stats = await client.db.get_fsub_stats()
+    total_verify = await client.db.get_total_verify_count()
+    uptime = get_readable_time((datetime.now() - client.uptime).seconds)
+
+    text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b> <code>({client.bot_id})</code>
+
+<blockquote expandable><b>⏳ Uᴘᴛɪᴍᴇ:</b> <code>{uptime}</code>
+<b>👥 Usᴇʀs:</b> <code>{len(users)}</code>
+<b>👤 Aᴅᴍɪɴs:</b> <code>{len(admins)}</code>
+<b>🚫 Bᴀɴɴᴇᴅ:</b> <code>{len(banned)}</code>
+<b>📢 Fᴏʀᴄᴇ-Sᴜʙ:</b> <code>{len(channels)}</code> (enabled {fsub_stats['enabled']})
+<b>✅ Vᴇʀɪғɪᴇᴅ Tᴏᴅᴀʏ:</b> <code>{total_verify}</code></blockquote>"""
+    kb = [[InlineKeyboardButton("🔄 Rᴇꜰʀᴇsʜ", callback_data="p_stats"),
+           InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")]]
+    return text, InlineKeyboardMarkup(kb)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  /fsettings  — GLOBAL PANEL (owner only)
+# ═══════════════════════════════════════════════════════════════════════
+async def _fs_main_panel(client):
+    text = (
+        "<b>🌐 Gʟᴏʙᴀʟ Sᴇᴛᴛɪɴɢs</b>\n\n"
+        "<blockquote>Wʀɪᴛᴇs ᴛᴏ <b>ALL ʙᴏᴛs</b>. Oᴡɴᴇʀ ᴏɴʟʏ.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("👤 Aᴅᴍɪɴs", callback_data="fs_admin"),
+         InlineKeyboardButton("🚫 Bᴀɴs",   callback_data="fs_ban"),
+         InlineKeyboardButton("💎 Pʀᴇᴍ",   callback_data="fs_prem")],
+        [InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_admins_panel(client):
+    admins = await global_list_admins()
+    body = "\n".join(f"• <code>{a}</code>" for a in admins) or "<i>— none —</i>"
+    text = (
+        f"<b>👤 Gʟᴏʙᴀʟ Aᴅᴍɪɴs ({len(admins)})</b>\n\n"
+        f"<blockquote>{body}</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="fs_admin_add"),
+         InlineKeyboardButton("➖ Rᴇᴍ", callback_data="fs_admin_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_bans_panel(client):
+    bans = await global_list_bans()
+    text = (
+        f"<b>🚫 Gʟᴏʙᴀʟ Bᴀɴs ({len(bans)})</b>\n\n"
+        f"<blockquote>Bᴀɴɴᴇᴅ ᴏɴ <b>ALL ʙᴏᴛs</b>.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Lɪsᴛ", callback_data="fs_ban_list"),
+         InlineKeyboardButton("➕ Bᴀɴ", callback_data="fs_ban_add"),
+         InlineKeyboardButton("➖ Uɴʙᴀɴ", callback_data="fs_ban_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+async def _fs_premium_panel(client):
+    prem = await global_list_premium()
+    text = (
+        f"<b>💎 Gʟᴏʙᴀʟ Pʀᴇᴍɪᴜᴍ ({len(prem)})</b>\n\n"
+        f"<blockquote>Pʀᴇᴍɪᴜᴍ ᴏɴ <b>ALL ʙᴏᴛs</b>.</blockquote>"
+    )
+    kb = [
+        [InlineKeyboardButton("📄 Lɪsᴛ", callback_data="fs_prem_list"),
+         InlineKeyboardButton("➕ Aᴅᴅ", callback_data="fs_prem_add"),
+         InlineKeyboardButton("➖ Rᴇᴍ", callback_data="fs_prem_rm")],
+        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
+    ]
+    return text, InlineKeyboardMarkup(kb)
+
+
+@Bot.on_message(filters.command("fsettings") & filters.private)
+async def fsettings_cmd(client: Bot, message: Message):
+    if message.from_user.id != OWNER_ID:
+        return await message.reply("⛔ Owner only.")
+    text, kb = await _fs_main_panel(client)
+    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PENDING INPUT CONSUMER
+# ═══════════════════════════════════════════════════════════════════════
+async def _process_pending(client, message, entry):
+    action = entry["action"]
+    extra = entry.get("extra") or {}
+    text = (message.text or "").strip()
+
+    if action == "admin_add":
+        uid = _try_int(text)
+        if uid is None or len(str(abs(uid))) < 6:
+            return False, "❌ Invalid user ID.", "p_admin"
+        if await client.db.admin_exist(uid):
+            return False, f"⚠️ <code>{uid}</code> already admin.", "p_admin"
+        await client.db.add_admin(uid)
+        return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
+
+    if action == "fsub_add":
+        cid = _try_int(text)
+        if cid is None or not str(cid).startswith("-100"):
+            return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
+        if await client.db.channel_exist(cid):
+            return False, "⚠️ Already exists.", "p_fsub"
         try:
             chat = await client.get_chat(cid)
-            title = chat.title or str(cid)
-        except Exception:
-            title = str(cid)
-        lines.append(f"• <b>{title}</b> — <code>{mode.upper()}</code>")
-        rows.append([
-            InlineKeyboardButton(f"{title[:22]} [{mode}]", callback_data=f"p_fsub_mode_{cid}"),
-            InlineKeyboardButton("🗑", callback_data=f"p_fsub_rm_{cid}"),
-        ])
-    rows.append([InlineKeyboardButton("➕ Add Channel", callback_data="p_fsub_add")])
-    rows.append([InlineKeyboardButton("◀️ Back", callback_data="settings")])
-    await _edit_or_send(target, "\n".join(lines), InlineKeyboardMarkup(rows))
+            from pyrogram.enums import ChatMemberStatus, ChatType
+            if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
+                return False, "❌ Not a channel/supergroup.", "p_fsub"
+            bm = await client.get_chat_member(chat.id, "me")
+            if bm.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                return False, "❌ Bot must be admin there.", "p_fsub"
+        except Exception as e:
+            return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
+        await client.db.add_channel(cid)
+        return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
+
+    if action == "caption_set":
+        if not text:
+            return False, "❌ Caption cannot be empty.", "p_caption"
+        await client.db.set_custom_caption(text)
+        return True, "✅ Caption updated.", "p_caption"
+
+    if action == "button_set":
+        if "|" not in text:
+            return False, "❌ Format: <code>Text | https://t.me/link</code>", "p_button"
+        label, url = [x.strip() for x in text.split("|", 1)]
+        if not label or not url.startswith(("http://", "https://", "tg://")):
+            return False, "❌ Invalid text or URL.", "p_button"
+        await client.db.set_button(label, url)
+        return True, "✅ Button updated.", "p_button"
+
+    if action == "shtr_api":
+        if "|" not in text:
+            return False, "❌ Format: <code>API | URL</code>", "p_shortener"
+        api, url = [x.strip() for x in text.split("|", 1)]
+        if not url.startswith(("http://", "https://")):
+            return False, "❌ URL must start http(s)://", "p_shortener"
+        old = await client.db.get_shortener_cfg()
+        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
+        await client.db.set_shortener_cfg(api, url, tut)
+        return True, "✅ Shortener API+URL saved.", "p_shortener"
+
+    if action == "shtr_tut":
+        if not text.startswith(("http://", "https://")):
+            return False, "❌ Must start http(s)://", "p_shortener"
+        old = await client.db.get_shortener_cfg()
+        if old["api"] == "Not Set" or old["url"] == "Not Set":
+            return False, "⚠️ Set API+URL first.", "p_shortener"
+        await client.db.set_shortener_cfg(old["api"], old["url"], text)
+        return True, "✅ Shortener tutorial saved.", "p_shortener"
+
+    if action == "vry_api":
+        if "|" not in text:
+            return False, "❌ Format: <code>API | URL</code>", "p_verification"
+        api, url = [x.strip() for x in text.split("|", 1)]
+        if not url.startswith(("http://", "https://")):
+            return False, "❌ URL must start http(s)://", "p_verification"
+        old = await client.db.get_verification_cfg()
+        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
+        await client.db.set_verification_cfg(api, url, tut)
+        return True, "✅ Verification API+URL saved.", "p_verification"
+
+    if action == "vry_tut":
+        if not text.startswith(("http://", "https://")):
+            return False, "❌ Must start http(s)://", "p_verification"
+        old = await client.db.get_verification_cfg()
+        if old["api"] == "Not Set" or old["url"] == "Not Set":
+            return False, "⚠️ Set API+URL first.", "p_verification"
+        await client.db.set_verification_cfg(old["api"], old["url"], text)
+        return True, "✅ Verification tutorial saved.", "p_verification"
+
+    if action == "vry_exp":
+        n = _try_int(text)
+        if n is None or n <= 0:
+            return False, "❌ Send a positive integer (seconds).", "p_verification"
+        await client.db.set_verify_expire(n)
+        return True, f"✅ Verify expiry: <code>{n}s</code>.", "p_verification"
+
+    if action == "dlt_set":
+        n = _try_int(text)
+        if n is None or n < 0:
+            return False, "❌ Send ≥ 0 seconds.", "p_autodel"
+        if 0 < n < 60:
+            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_autodel"
+        if n > 79200:
+            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_autodel"
+        await client.db.set_del_timer(n)
+        state = "ON" if n > 0 else "OFF"
+        return True, f"✅ Auto-delete {state} — <code>{n}s</code>.", "p_autodel"
+
+    if action == "fs_set":
+        n = _try_int(text)
+        if n is None or n < 0:
+            return False, "❌ Send ≥ 0 seconds.", "p_fsub"
+        if 0 < n < 60:
+            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_fsub"
+        if n > 79200:
+            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_fsub"
+        await client.db.set_fs_timer(n)
+        state = f"{n}s" if n > 0 else "never expire"
+        return True, f"✅ F-S link expiry: {state}.", "p_fsub"
+
+    if action == "ban_add":
+        ids = text.split()
+        if not ids:
+            return False, "❌ No IDs given.", "p_bans"
+        added, skipped = 0, 0
+        for tok in ids:
+            uid = _try_int(tok)
+            if uid is None or len(str(abs(uid))) < 6:
+                skipped += 1
+                continue
+            if await client.db.admin_exist(uid) or uid == OWNER_ID:
+                skipped += 1
+                continue
+            if await client.db.ban_user_exist(uid):
+                skipped += 1
+                continue
+            await client.db.add_ban_user(uid)
+            added += 1
+        return True, f"✅ Banned {added}, skipped {skipped}.", "p_bans"
+
+    if action == "unban_all":
+        if text.lower() == "all":
+            for uid in await client.db.get_ban_users():
+                await client.db.del_ban_user(uid)
+            return True, "✅ Ban list cleared.", "p_bans"
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", "p_bans"
+        removed = 0
+        for uid in ids:
+            if await client.db.ban_user_exist(uid):
+                await client.db.del_ban_user(uid)
+                removed += 1
+        return True, f"✅ Unbanned {removed}.", "p_bans"
+
+    if action == "prem_add":
+        parts = text.split()
+        if len(parts) != 3:
+            return False, "❌ Format: <code>user_id value unit</code>", "p_premium"
+        uid = _try_int(parts[0])
+        val = _try_int(parts[1])
+        unit = parts[2].lower()
+        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
+            return False, "❌ Invalid format. Unit: s/m/h/d/y", "p_premium"
+        exp = await client.prem.add_premium(uid, val, unit)
+        return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
+
+    if action == "prem_url":
+        if not text.startswith(("http://", "https://", "tg://")):
+            return False, "❌ Must start http(s):// or tg://", "p_premium"
+        await client.db.set_premium_url(text)
+        return True, "✅ Buy URL updated.", "p_premium"
+
+    if action == "pic_edit":
+        key = extra.get("key")
+        if not getattr(message, "photo", None):
+            return False, "❌ Send a photo.", f"p_pic_detail_{key}"
+        saved = await _upload_to_imgbb(client, message)
+        if not saved:
+            return False, "❌ Failed to save photo.", f"p_pic_detail_{key}"
+        client.photo_cache.pop(saved, None)
+        await client.db.set_media_custom(key, saved)
+        return True, f"✅ Photo updated for <code>{key}</code>.", f"p_pic_detail_{key}"
+
+    if action == "txt_edit":
+        short_name = extra.get("short_name", "start")
+        key = _TEXT_SHORT_TO_KEY.get(short_name, short_name)
+        if not text:
+            return False, "❌ Text cannot be empty.", f"p_txt_detail_{short_name}"
+        await client.db.set_text_custom(key, text)
+        return True, f"✅ Text updated for <code>{key}</code>.", f"p_txt_detail_{short_name}"
+
+    if action == "fs_admin_add":
+        uid = _try_int(text)
+        if uid is None or len(str(abs(uid))) < 6:
+            return False, "❌ Invalid user ID.", "fs_admin"
+        await global_add_admin(uid)
+        return True, f"✅ Global admin <code>{uid}</code> added.", "fs_admin"
+
+    if action == "fs_ban_add":
+        ids = text.split()
+        if not ids:
+            return False, "❌ No IDs given.", "fs_ban"
+        added, skipped = 0, 0
+        for tok in ids:
+            uid = _try_int(tok)
+            if uid is None or len(str(abs(uid))) < 6 or uid == OWNER_ID:
+                skipped += 1
+                continue
+            await global_add_ban(uid)
+            added += 1
+        return True, f"✅ Globally banned {added}, skipped {skipped}.", "fs_ban"
+
+    if action == "fs_ban_rm":
+        if text.lower() == "all":
+            for uid in await global_list_bans():
+                await global_del_ban(uid)
+            return True, "✅ Global ban list cleared.", "fs_ban"
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", "fs_ban"
+        removed = 0
+        for uid in ids:
+            await global_del_ban(uid)
+            removed += 1
+        return True, f"✅ Globally unbanned {removed}.", "fs_ban"
+
+    if action == "fs_prem_add":
+        parts = text.split()
+        if len(parts) != 3:
+            return False, "❌ Format: <code>user_id value unit</code>", "fs_prem"
+        uid = _try_int(parts[0])
+        val = _try_int(parts[1])
+        unit = parts[2].lower()
+        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
+            return False, "❌ Invalid format. Unit: s/m/h/d/y", "fs_prem"
+        results = await global_add_premium(uid, val, unit)
+        bots = ", ".join(f"{b}" for b, _ in results)
+        return True, f"✅ <code>{uid}</code> premium globally on: {bots}.", "fs_prem"
+
+    if action == "fs_prem_rm":
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send user IDs.", "fs_prem"
+        removed = 0
+        for uid in ids:
+            await global_remove_premium(uid)
+            removed += 1
+        return True, f"✅ Globally removed premium for {removed} user(s).", "fs_prem"
+
+    return False, "⚠️ Unknown action.", "settings"
 
 
-@Bot.on_callback_query(filters.regex("^p_fsub$") & admin)
-async def fsub_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_fsub(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_fsub_add$") & admin)
-async def fsub_add_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    raw = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send channel ID (e.g. <code>-1001234567890</code>):", "p_fsub",
-    )
-    if raw is None:
+@Bot.on_message(filters.private & (filters.text | filters.photo) & ~filters.command([
+    "start", "help", "settings", "fsettings", "request", "profile", "cc",
+    "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast",
+    "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
+]))
+async def pending_input_handler(client: Bot, message: Message):
+    key = (message.chat.id, message.from_user.id)
+    entry = client.pending.get(key)
+    if not entry:
         return
+    uid = message.from_user.id
+    if not (uid == OWNER_ID or await client.db.admin_exist(uid)):
+        return
+
+    action = entry["action"]
+    if action.startswith("fs_") and uid != OWNER_ID:
+        client.pending.pop(key, None)
+        return await message.reply("⛔ Owner only.", quote=True)
+
+    if _expired(entry):
+        client.pending.pop(key, None)
+        return await message.reply(
+            "⌛ <b>Time expired.</b>\nThe 30-second window has passed.",
+            quote=True,
+        )
+
+    ok, text, back = await _process_pending(client, message, entry)
+
+    client.pending.pop(key, None)
     try:
-        cid = int(raw.strip())
-    except ValueError:
-        await query.message.reply_text("❌ Send a numeric channel ID.", reply_markup=_back("p_fsub"))
-        return
-    await client.db.add_channel(cid)
-    await _show_fsub(client, query)
+        await message.delete()
+    except Exception:
+        pass
 
-
-@Bot.on_callback_query(filters.regex(r"^p_fsub_mode_-?\d+$") & admin)
-async def fsub_mode_cb(client: Bot, query: CallbackQuery):
-    cid = int(query.data.rsplit("_", 1)[1])
-    cur = await client.db.get_channel_mode(cid)
-    nxt = "on" if cur != "on" else "off"
-    await client.db.set_channel_mode(cid, nxt)
-    await query.answer(f"Mode: {nxt.upper()}")
-    await _show_fsub(client, query)
-
-
-@Bot.on_callback_query(filters.regex(r"^p_fsub_rm_-?\d+$") & admin)
-async def fsub_rm_cb(client: Bot, query: CallbackQuery):
-    cid = int(query.data.rsplit("_", 1)[1])
-    await client.db.rem_channel(cid)
-    await query.answer("Removed.")
-    await _show_fsub(client, query)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  PREMIUM URL & CAPTION
-# ═══════════════════════════════════════════════════════════════════════
-@Bot.on_callback_query(filters.regex("^p_premurl$") & admin)
-async def premurl_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    cur = await client.db.get_premium_url()
-    url = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        f"Current: <code>{cur}</code>\nSend new Premium URL:", "settings",
-    )
-    if url is None:
-        return
-    await client.db.set_premium_url(url.strip())
-    await _edit_or_send(query, await _main_text(client), _main_markup())
-
-
-@Bot.on_callback_query(filters.regex("^p_caption$") & admin)
-async def caption_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    cur = await client.db.get_custom_caption() or "None"
-    cap = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        f"Current custom caption: <code>{cur}</code>\nSend new custom caption (or <code>clear</code> to remove):",
-        "settings",
-    )
-    if cap is None:
-        return
-    if cap.strip().lower() == "clear":
-        await client.db.set_custom_caption("")
+    msg_id = entry.get("msg_id")
+    if msg_id:
+        try:
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text,
+                reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
+            )
+            await asyncio.sleep(1.2)
+            text2, kb2 = await _render_panel_by_key(client, back)
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text2,
+                reply_markup=kb2,
+                disable_web_page_preview=True,
+            )
+        except MessageNotModified:
+            pass
+        except Exception as e:
+            print(f"[pending edit] {e}")
     else:
-        await client.db.set_custom_caption(cap)
-    await _edit_or_send(query, await _main_text(client), _main_markup())
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  ADMINS
-# ═══════════════════════════════════════════════════════════════════════
-async def _show_admins(client: Bot, target):
-    admins = await client.db.get_all_admins()
-    text = (
-        f"<b>👮 BOT ADMINS</b>  <code>({client.bot_id})</code>\n\n"
-        f"<b>Owner ID:</b> <code>{OWNER_ID}</code>\n"
-        f"<b>Admins:</b> {', '.join(f'<code>{a}</code>' for a in admins) or 'None'}"
-    )
-    rows = []
-    if query_is_owner := True:
-        rows.append([
-            InlineKeyboardButton("➕ Add Admin", callback_data="p_adm_add"),
-            InlineKeyboardButton("➖ Remove Admin", callback_data="p_adm_rm"),
-        ])
-    rows.append([InlineKeyboardButton("◀️ Back", callback_data="settings")])
-    await _edit_or_send(target, text, InlineKeyboardMarkup(rows))
-
-
-@Bot.on_callback_query(filters.regex("^p_admins$") & admin)
-async def admins_menu_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    await _show_admins(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_adm_add$") & owner_only)
-async def adm_add_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    raw = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send user ID to add as admin:", "p_admins",
-    )
-    if raw is None:
-        return
-    try:
-        uid = int(raw.strip())
-    except ValueError:
-        await query.message.reply_text("❌ Invalid user ID.", reply_markup=_back("p_admins"))
-        return
-    await client.db.add_admin(uid)
-    await _show_admins(client, query)
-
-
-@Bot.on_callback_query(filters.regex("^p_adm_rm$") & owner_only)
-async def adm_rm_cb(client: Bot, query: CallbackQuery):
-    await query.answer()
-    raw = await ask_input(
-        client, query.message.chat.id, query.from_user.id,
-        "Send user ID to remove from admins:", "p_admins",
-    )
-    if raw is None:
-        return
-    try:
-        uid = int(raw.strip())
-    except ValueError:
-        await query.message.reply_text("❌ Invalid user ID.", reply_markup=_back("p_admins"))
-        return
-    await client.db.del_admin(uid)
-    await _show_admins(client, query)
+        await message.reply(
+            text, quote=True,
+            reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
+        )
