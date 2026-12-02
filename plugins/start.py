@@ -591,7 +591,7 @@ async def cc_cmd(client: Bot, message: Message):
         "/help — help list\n\n"
         "<b>— Aᴅᴍɪɴ —</b>\n"
         "/settings — open settings panel\n"
-        "/fsettings — global settings (owner only)\n"
+        "/fstgs — global settings (owner only)\n"
         "/cc — this list\n"
         "/img — upload photo/image to ImgBB link\n"
         "/broadcast — normal broadcast\n"
@@ -701,3 +701,70 @@ async def fallback_media_handler(client: Bot, message: Message):
     fb_text = await client.resolve_text("fallback_msg")
     await message.reply(fb_text, quote=True)
 
+@Bot.on_message(filters.command("settings") & filters.private & admin)
+async def settings_cmd(client: Bot, message: Message):
+    text, kb = await build_main_panel(client)
+    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
+
+
+@Bot.on_message(filters.command("fstgs") & filters.private)
+async def fsettings_cmd(client: Bot, message: Message):
+    if message.from_user.id != OWNER_ID:
+        return await message.reply("⛔ Owner only.")
+    text, kb = await _fs_main_panel(client)
+    await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
+
+
+@Bot.on_message(filters.private & (filters.text | filters.photo) & ~filters.command([
+    "start", "help", "settings", "fstgs", "request", "profile", "cc",
+    "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast",
+    "batch", "genlink", "custom_batch", "gl", "gl1", "spoiler", "hidespoiler",
+]))
+async def pending_input_handler(client: Bot, message: Message):
+    key = (message.chat.id, message.from_user.id)
+    entry = client.pending.get(key)
+    if not entry:
+        return
+    uid = message.from_user.id
+    if not (uid == OWNER_ID or await client.db.admin_exist(uid)):
+        return
+
+    action = entry["action"]
+    if action.startswith("fs_") and uid != OWNER_ID:
+        client.pending.pop(key, None)
+        return await message.reply("⛔ Owner only.", quote=True)
+
+    if _expired(entry):
+        client.pending.pop(key, None)
+        return await message.reply(
+            "⌛ <b>Time expired.</b>\nThe 30-second window has passed.",
+            quote=True,
+        )
+
+    ok, text, back = await _process_pending(client, message, entry)
+    client.pending.pop(key, None)
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    msg_id = entry.get("msg_id")
+    if msg_id:
+        try:
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text,
+                reply_markup=back_kb(back, "« ʙᴀᴄᴋ ᴛᴏ ᴘᴀɴᴇʟ"),
+            )
+            await asyncio.sleep(1.0)
+            text2, kb2 = await _render_panel_by_key(client, back)
+            await client.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=msg_id,
+                text=text2,
+                reply_markup=kb2,
+                disable_web_page_preview=True,
+            )
+        except Exception:
+            pass
