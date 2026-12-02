@@ -4,7 +4,6 @@ import signal
 import asyncio
 import aiohttp
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from pyrogram import Client
 from pyrogram.errors import FloodWait
 
 from config import (
@@ -12,12 +11,19 @@ from config import (
 )
 from bot import Bot
 from database.mongo import get_client, close_client
-from database.database import get_db
 from web.route import web_app
 from helper_func import flood_wait
 
 
 _log = LOGGER("main")
+
+
+def _listen_port() -> int:
+    try:
+        val = int(str(PORT).strip())
+        return val if val > 0 else 8080
+    except (TypeError, ValueError):
+        return 8080
 
 
 async def _ping_loop(url: str, stop_event: asyncio.Event):
@@ -117,16 +123,13 @@ async def main():
         close_client()
         return
 
-    # Ensure DB registry entries exist for active bots
-    for b in started_bots:
-        get_db(b.bot_id)
-
     # Start HTTP health server
+    port = _listen_port()
     runner = aiohttp.web.AppRunner(web_app)
     await runner.setup()
-    site = aiohttp.web.TCPSite(runner, "0.0.0.0", int(PORT))
+    site = aiohttp.web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
-    _log.info(f"HTTP server listening on 0.0.0.0:{PORT}")
+    _log.info(f"HTTP server listening on 0.0.0.0:{port}")
 
     # Start background scheduler & persisted auto-delete worker
     scheduler = AsyncIOScheduler()
