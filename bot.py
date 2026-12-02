@@ -8,7 +8,8 @@ from pyrogram.enums import ParseMode
 
 from config import (
     APP_ID, API_HASH, TG_BOT_WORKERS, OWNER_ID,
-    DB_URI, DB_NAME, LOGGER, BOTS,
+    DB_URI, DB_NAME, LOGGER, BOTS, _DEFAULTS,
+    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
 )
 from database.database import SS_BOTZ
 from database.db_premium import PremiumDB
@@ -55,7 +56,43 @@ class Bot(Client):
         self._cfg = cfg
 
     # ═════════════════════════════════════════════════════════════════
-    #  BRANDING ACCESSORS
+    #  DYNAMIC BRANDING & BYPASS HELPERS
+    # ═════════════════════════════════════════════════════════════════
+    async def get_bypass_cfg(self) -> dict:
+        try:
+            return await self.db.get_bypass_cfg()
+        except Exception:
+            return {
+                "token_ttl": SHORT_TOKEN_TTL,
+                "min_seconds": MIN_TOKEN_SECONDS,
+            }
+
+    async def resolve_media(self, key: str) -> tuple[str, str | None]:
+        """
+        Returns (mode, value) where mode is "default", "custom", or "none".
+        Falls back to self._cfg / _DEFAULTS when in "default" mode.
+        """
+        fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
+        try:
+            entry = await self.db.get_media_entry(key, fallback_default=fallback)
+            return entry.get("mode", "default"), entry.get("value")
+        except Exception:
+            return ("default", fallback) if fallback else ("none", None)
+
+    async def resolve_text(self, key: str) -> str:
+        """
+        Returns the active text for a per-bot text key ("default" or "custom").
+        """
+        fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
+        try:
+            entry = await self.db.get_text_entry(key, fallback_default=fallback)
+            val = entry.get("value")
+            return val if val is not None else fallback
+        except Exception:
+            return fallback
+
+    # ═════════════════════════════════════════════════════════════════
+    #  BRANDING ACCESSORS (static fallback properties)
     # ═════════════════════════════════════════════════════════════════
     @property
     def start_pic(self):      return self._cfg.get("start_pic", "")
