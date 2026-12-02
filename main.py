@@ -1,8 +1,8 @@
 # main.py
-import os
 import signal
 import asyncio
 import aiohttp
+from aiohttp import web
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pyrogram.errors import FloodWait
 
@@ -11,7 +11,7 @@ from config import (
 )
 from bot import Bot
 from database.mongo import get_client, close_client
-from web.route import web_app
+from web.route import routes
 from helper_func import flood_wait
 
 
@@ -24,21 +24,6 @@ def _listen_port() -> int:
         return val if val > 0 else 8080
     except (TypeError, ValueError):
         return 8080
-
-
-async def _ping_loop(url: str, stop_event: asyncio.Event):
-    async with aiohttp.ClientSession() as session:
-        while not stop_event.is_set():
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=240)
-                break
-            except asyncio.TimeoutError:
-                pass
-            try:
-                async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as resp:
-                    _log.info(f"Ping {url} -> {resp.status}")
-            except Exception as e:
-                _log.warning(f"Ping {url} failed: {e}")
 
 
 async def _autodel_worker(bots: list[Bot], stop_event: asyncio.Event):
@@ -123,11 +108,13 @@ async def main():
         close_client()
         return
 
-    # Start HTTP health server
+    # Start HTTP health server using routes from web/route.py
     port = _listen_port()
-    runner = aiohttp.web.AppRunner(web_app)
+    app = web.Application()
+    app.add_routes(routes)
+    runner = web.AppRunner(app)
     await runner.setup()
-    site = aiohttp.web.TCPSite(runner, "0.0.0.0", port)
+    site = web.TCPSite(runner, "0.0.0.0", port)
     await site.start()
     _log.info(f"HTTP server listening on 0.0.0.0:{port}")
 
@@ -146,10 +133,6 @@ async def main():
     tasks = [
         asyncio.create_task(_autodel_worker(started_bots, stop_event)),
     ]
-
-    ping_url = os.environ.get("PING_URL", "").strip()
-    if ping_url:
-        tasks.append(asyncio.create_task(_ping_loop(ping_url, stop_event)))
 
     try:
         await stop_event.wait()
