@@ -1,141 +1,128 @@
 # config.py
 import os
-from os import environ, getenv
 import logging
-from logging.handlers import RotatingFileHandler
+
+
+def _int(name: str, default: int = 0) -> int:
+    try:
+        return int(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PER-BOT CONFIG  (token, channel, branding — each bot unique)
+#  PER-BOT DEFAULTS  (override any of them with <NAME>_<N> env variables)
 # ═══════════════════════════════════════════════════════════════════════
+_DEFAULTS = {
+    "start_pic":     "img/start.png",
+    "force_pic":     "img/fsub.png",
+    "shortener_pic": "img/shortner.jpg",
+
+    "short_msg": (
+        "<b>📊 ʜᴇʏ ʙʀᴏ/ꜱɪꜱ,\n\n‼️ ɢᴇᴛ ᴀʟʟ ꜰɪʟᴇꜱ ɪɴ ᴀ ꜱɪɴɢʟᴇ ʟɪɴᴋ ‼️\n\n"
+        "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..</b>"
+    ),
+    "non_short_msg": (
+        "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ.."
+    ),
+    "start_msg": (
+        "<b>◈ ʜᴇʏ!!, {mention} ~\n\n"
+        "<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ "
+        "ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>"
+    ),
+    "force_msg": (
+        "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n"
+        "<b>ʏᴏᴜʀ ғɪʟᴇ ɪꜱ ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋꜱ ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ "
+        "ꜱᴜʙꜱᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟꜱ ʏᴇᴛ, ꜱᴜʙꜱᴄʀɪʙᴇ ɴᴏᴡ "
+        "ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇꜱ.</b>"
+    ),
+    "fallback_msg": (
+        "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ᴊᴏɪɴ - @AdultsArcBot</blockquote></b>"
+    ),
+    "about_txt": (
+        "<b><i>ᴀʙᴏᴜᴛ ᴜs...\n\n"
+        "‣ ᴍᴀᴅᴇ ғᴏʀ : @Adults_Arc\n"
+        "‣ ᴏᴡɴᴇʀ : @AdultsArcBot\n"
+        "‣ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : @FP_Networks\n"
+        "‣ ᴅᴇᴠᴇʟᴏᴘᴇʀ : @Adults_Arc\n\n"
+        "ᴀᴅɪᴏs !!</i></b>"
+    ),
+    "help_txt": (
+        "<b>📖 ʜᴇʟᴘ...\n\n"
+        "• /start — start the bot\n"
+        "• /profile — your premium status and plan\n"
+        "• /request &lt;name&gt; — request content (premium only)\n"
+        "• /help — this list</b>"
+    ),
+}
+
+# env-variable prefix for each per-bot text/picture setting
+_ENV_NAMES = {
+    "start_pic":     "START_PIC",
+    "force_pic":     "FORCE_PIC",
+    "shortener_pic": "SHORTENER_PIC",
+    "short_msg":     "SHORT_MSG",
+    "non_short_msg": "NON_SHORT_MSG",
+    "start_msg":     "START_MSG",
+    "force_msg":     "FORCE_MSG",
+    "fallback_msg":  "FALLBACK_MSG",
+    "about_txt":     "ABOUT_TXT",
+    "help_txt":      "HELP_TXT",
+}
+
+
+def _bot_cfg(n: int) -> dict:
+    cfg = {
+        "bot_id":     f"bot{n}",
+        "token":      os.environ.get(f"TG_BOT_TOKEN_{n}", "").strip(),
+        "channel_id": _int(f"CHANNEL_ID_{n}"),
+    }
+    for key, env in _ENV_NAMES.items():
+        cfg[key] = os.environ.get(f"{env}_{n}", _DEFAULTS[key])
+    return cfg
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  BOTS  — bot1 … botN, read from TG_BOT_TOKEN_N / CHANNEL_ID_N.
+#  A slot with neither a token nor a channel id is ignored; a slot with
+#  only one of the two is kept so main.py can warn about it.
+# ═══════════════════════════════════════════════════════════════════════
+MAX_BOTS = _int("MAX_BOTS", 10)
 BOTS = [
-    {
-        "bot_id":      "bot1",
-        "token":       os.environ.get("TG_BOT_TOKEN_1", "7205161672:AAFb6nzlZCG7JozZfaJr7uld62npJSIqClk"),
-        "channel_id":  int(os.environ.get("CHANNEL_ID_1", "-1002836652072")),
-
-        "start_pic":     os.environ.get("START_PIC_1",  "img/start.png"),
-        "force_pic":     os.environ.get("FORCE_PIC_1",  "img/fsub.png"),
-        "shortener_pic": os.environ.get("SHORTENER_PIC_1", "img/shortner.jpg"),
-
-        "short_msg":     os.environ.get(
-            "SHORT_MSG_1",
-            "<b>📊 ʜᴇʏ ʙʀᴏ/ꜱɪꜱ,\n\n‼️ ɢᴇᴛ ᴀʟʟ ꜰɪʟᴇꜱ ɪɴ ᴀ ꜱɪɴɢʟᴇ ʟɪɴᴋ ‼️\n\n"
-            "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..</b>"
-        ),
-        "non_short_msg": os.environ.get(
-            "NON_SHORT_MSG_1",
-            "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ.."
-        ),
-        "start_msg":     os.environ.get(
-            "START_MSG_1",
-            "<b>◈ ʜᴇʏ!!, {mention} ~\n\n"
-            "<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ "
-            "ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>"
-        ),
-        "force_msg":     os.environ.get(
-            "FORCE_MSG_1",
-            "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n"
-            "<b>ʏᴏᴜʀ ғɪʟᴇ ɪꜱ ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋꜱ ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ "
-            "ꜱᴜʙꜱᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟꜱ ʏᴇᴛ, ꜱᴜʙꜱᴄʀɪʙᴇ ɴᴏᴡ "
-            "ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇꜱ.</b>"
-        ),
-        "fallback_msg":  os.environ.get(
-            "FALLBACK_MSG_1",
-            "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ᴊᴏɪɴ - @AdultsArcBot</blockquote></b>"
-        ),
-        "about_txt":     os.environ.get(
-            "ABOUT_TXT_1",
-            "<b><i>ᴀʙᴏᴜᴛ ᴜs...\n\n"
-            "‣ ᴍᴀᴅᴇ ғᴏʀ : @Adults_Arc\n"
-            "‣ ᴏᴡɴᴇʀ : @AdultsArcBot\n"
-            "‣ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : @FP_Networks\n"
-            "‣ ᴅᴇᴠᴇʟᴏᴘᴇʀ : @Adults_Arc\n\n"
-            "ᴀᴅɪᴏs !!</i></b>"
-        ),
-        "help_txt":      os.environ.get(
-            "HELP_TXT_1",
-            "<b>📖 ʜᴇʟᴘ...\n\n"
-            "• /start — start the bot\n"
-            "• /profile — your premium status and plan\n"
-            "• /request &lt;name&gt; — request content (premium only)\n"
-            "• /help — this list</b>"
-        ),
-    },
-
-    {
-        "bot_id":      "bot2",
-        "token":       os.environ.get("TG_BOT_TOKEN_2", "7802988016:AAE9GZsuCugjtmPQWCNNryL_LDdNNwsF0x0"),
-        "channel_id":  int(os.environ.get("CHANNEL_ID_2", "-1002791276854")),
-
-        "start_pic":     os.environ.get("START_PIC_2",  "img/start.png"),
-        "force_pic":     os.environ.get("FORCE_PIC_2",  "img/fsub.png"),
-        "shortener_pic": os.environ.get("SHORTENER_PIC_2", "img/shortner.jpg"),
-
-        "short_msg":     os.environ.get(
-            "SHORT_MSG_2",
-            "<b>📊 ʜᴇʏ ʙʀᴏ/ꜱɪꜱ,\n\n‼️ ɢᴇᴛ ᴀʟʟ ꜰɪʟᴇꜱ ɪɴ ᴀ ꜱɪɴɢʟᴇ ʟɪɴᴋ ‼️\n\n"
-            "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..</b>"
-        ),
-        "non_short_msg": os.environ.get(
-            "NON_SHORT_MSG_2",
-            "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ.."
-        ),
-        "start_msg":     os.environ.get(
-            "START_MSG_2",
-            "<b>◈ ʜᴇʏ!!, {mention} ~\n\n"
-            "<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ "
-            "ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>"
-        ),
-        "force_msg":     os.environ.get(
-            "FORCE_MSG_2",
-            "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n"
-            "<b>ʏᴏᴜʀ ғɪʟᴇ ɪꜱ ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋꜱ ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ "
-            "ꜱᴜʙꜱᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟꜱ ʏᴇᴛ, ꜱᴜʙꜱᴄʀɪʙᴇ ɴᴏᴡ "
-            "ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇꜱ.</b>"
-        ),
-        "fallback_msg":  os.environ.get(
-            "FALLBACK_MSG_2",
-            "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ᴊᴏɪɴ - @AdultsArcBot</blockquote></b>"
-        ),
-        "about_txt":     os.environ.get(
-            "ABOUT_TXT_2",
-            "<b><i>ᴀʙᴏᴜᴛ ᴜs...\n\n"
-            "‣ ᴍᴀᴅᴇ ғᴏʀ : @Adults_Arc\n"
-            "‣ ᴏᴡɴᴇʀ : @AdultsArcBot\n"
-            "‣ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : @FP_Networks\n"
-            "‣ ᴅᴇᴠᴇʟᴏᴘᴇʀ : @Adults_Arc\n\n"
-            "ᴀᴅɪᴏs !!</i></b>"
-        ),
-        "help_txt":      os.environ.get(
-            "HELP_TXT_2",
-            "<b>📖 ʜᴇʟᴘ...\n\n"
-            "• /start — start the bot\n"
-            "• /profile — your premium status and plan\n"
-            "• /request &lt;name&gt; — request content (premium only)\n"
-            "• /help — this list</b>"
-        ),
-    },
+    c for c in (_bot_cfg(n) for n in range(1, MAX_BOTS + 1))
+    if c["token"] or c["channel_id"]
 ]
 
 
 # ═══════════════════════════════════════════════════════════════════════
 #  SHARED CONFIG  (same for all bots — do not suffix)
+#  No secrets are stored here. Set everything through environment variables.
 # ═══════════════════════════════════════════════════════════════════════
-APP_ID      = int(os.environ.get("APP_ID", "22928570"))
-API_HASH    = os.environ.get("API_HASH", "60bb37bddecb48c27c3e86906a077603")
+APP_ID        = _int("APP_ID")
+API_HASH      = os.environ.get("API_HASH", "").strip()
 
-OWNER       = os.environ.get("OWNER", "AdultsArcBot")
-OWNER_ID    = int(os.environ.get("OWNER_ID", "2010016480"))
-ADMIN_CHANNEL = int(os.environ.get("ADMIN_CHANNEL", "-1002393231735"))
+OWNER         = os.environ.get("OWNER", "AdultsArcBot")
+OWNER_ID      = _int("OWNER_ID")
+ADMIN_CHANNEL = _int("ADMIN_CHANNEL")
 
-PORT        = os.environ.get("PORT", "8080")
-DB_URI      = os.environ.get("DATABASE_URL",
-              "mongodb+srv://aabaab:aabaab3333@33-cluster.9o0ih2t.mongodb.net/?retryWrites=true&w=majority&appName=33-Cluster")
-DB_NAME     = os.environ.get("DATABASE_NAME", "ALYA-ARC")
+PORT          = os.environ.get("PORT", "8080")
+DB_URI        = os.environ.get("DATABASE_URL", "").strip()
+DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
 
 BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/SSbotz_Support")
-TG_BOT_WORKERS = int(os.environ.get("TG_BOT_WORKERS", "50"))
+TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 50)
+
+# Shortener / verification tokens
+SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 1800)   # seconds a token stays valid
+MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 15)   # earliest a token may be redeemed
+
+# main.py refuses to start while any of these is empty
+REQUIRED_SETTINGS = {
+    "APP_ID": APP_ID,
+    "API_HASH": API_HASH,
+    "OWNER_ID": OWNER_ID,
+    "DATABASE_URL": DB_URI,
+}
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -149,7 +136,8 @@ logging.basicConfig(
 )
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 logging.getLogger("apscheduler").setLevel(logging.WARNING)
-logging.getLogger("aiohttp.access").setLevel(logging.WARNING) # it was to stop pings like UptimeRobot in logs.
+logging.getLogger("aiohttp.access").setLevel(logging.WARNING)  # keeps UptimeRobot pings out of the logs
+
 
 def LOGGER(name: str) -> logging.Logger:
     return logging.getLogger(name)

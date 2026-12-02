@@ -7,6 +7,13 @@ from database.mongo import get_client
 IST = timezone("Asia/Kolkata")
 
 
+def _parse_exp(value: str) -> datetime:
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = IST.localize(dt)
+    return dt.astimezone(IST)
+
+
 # ═══════════════════════════════════════════════════════════════════
 #  PREMIUM DB  (per-bot — pass bot_id at construction)
 # ═══════════════════════════════════════════════════════════════════
@@ -19,8 +26,16 @@ class PremiumDB:
         self.collection = self.database[f'premium-users_{bot_id}']
 
     async def is_premium_user(self, user_id):
-        user = await self.collection.find_one({"user_id": user_id}, {"_id": 1})
-        return user is not None
+        """True only while the plan has not expired (no waiting for the cleanup job)."""
+        doc = await self.collection.find_one(
+            {"user_id": user_id}, {"expiration_timestamp": 1}
+        )
+        if not doc:
+            return False
+        try:
+            return _parse_exp(doc["expiration_timestamp"]) > datetime.now(IST)
+        except Exception:
+            return True     # unreadable date: don't lock out a paying user
 
     async def remove_premium(self, user_id):
         await self.collection.delete_one({"user_id": user_id})
@@ -32,15 +47,28 @@ class PremiumDB:
         now_iso = datetime.now(IST).isoformat()
         await self.collection.delete_many({"expiration_timestamp": {"$lte": now_iso}})
 
+    async def list_premium_ids(self) -> list:
+        """User ids of everyone whose plan is still active."""
+        now = datetime.now(IST)
+        ids = []
+        async for doc in self.collection.find(
+            {}, {"user_id": 1, "expiration_timestamp": 1}
+        ):
+            try:
+                if _parse_exp(doc["expiration_timestamp"]) <= now:
+                    continue
+            except Exception:
+                pass
+            ids.append(doc["user_id"])
+        return ids
+
     async def list_premium_users(self):
         premium_users = self.collection.find({})
         premium_user_list = []
 
         async for user in premium_users:
             user_id = user["user_id"]
-            expiration_timestamp = user["expiration_timestamp"]
-
-            expiration_time = datetime.fromisoformat(expiration_timestamp).astimezone(IST)
+            expiration_time = _parse_exp(user["expiration_timestamp"])
             remaining_time = expiration_time - datetime.now(IST)
 
             if remaining_time.total_seconds() > 0:
@@ -51,7 +79,7 @@ class PremiumDB:
                     remaining_time.seconds % 60,
                 )
                 expiry_info = f"{days}d {hours}h {minutes}m {seconds}s left"
-                formatted_expiry_time = expiration_time.strftime('%Y-%m-%d %H:%M:%S %p IST')
+                formatted_expiry_time = expiration_time.strftime('%Y-%m-%d %I:%M:%S %p IST')
                 premium_user_list.append(
                     f"UserID: {user_id} - Expiry: {expiry_info} (Expires at {formatted_expiry_time})"
                 )
@@ -86,14 +114,14 @@ class PremiumDB:
             upsert=True
         )
 
-        return expiration_time.strftime('%Y-%m-%d %H:%M:%S %p IST')
+        return expiration_time.strftime('%Y-%m-%d %I:%M:%S %p IST')
 
     async def check_user_plan(self, user_id):
         user = await self.collection.find_one({"user_id": user_id})
         if not user:
             return "No active plan."
 
-        expiration_time = datetime.fromisoformat(user["expiration_timestamp"]).astimezone(IST)
+        expiration_time = _parse_exp(user["expiration_timestamp"])
         remaining_time = expiration_time - datetime.now(IST)
         total_seconds = int(remaining_time.total_seconds())
 

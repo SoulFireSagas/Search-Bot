@@ -74,10 +74,6 @@ async def global_remove_premium(user_id: int):
 async def global_list_premium() -> list:
     seen = set()
     for bid in _bot_ids():
-        users = await PremiumDB(DB_URI, DB_NAME, bid).list_premium_users()
-        for line in users:
-            try:
-                seen.add(int(line.split()[1]))
-            except Exception:
-                pass
+        for uid in await PremiumDB(DB_URI, DB_NAME, bid).list_premium_ids():
+            seen.add(uid)
     return sorted(seen)

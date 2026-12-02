@@ -7,20 +7,30 @@ import aiohttp
 from aiohttp import web
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-from config import BOTS, PORT, LOGGER
+from config import BOTS, PORT, LOGGER, REQUIRED_SETTINGS
 from bot import Bot
 from web import web_server
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  Compute MIN_CHANNEL_ID from the most-negative channel across all bots
+#  Fix for "Peer id invalid": widen Pyrogram's accepted id ranges so ANY
+#  group or channel id works (DB channels and force-sub channels).
+#  Only ever widens the limits, never narrows them.
 # ═══════════════════════════════════════════════════════════════════════
+_CHAT_FLOOR    = -999999999999
+_CHANNEL_FLOOR = -100999999999999
 _min_channel = min(
     (cfg["channel_id"] for cfg in BOTS if cfg.get("channel_id")),
     default=0,
 )
-if _min_channel < 0:
-    pyrogram.utils.MIN_CHANNEL_ID = _min_channel - 1
+pyrogram.utils.MIN_CHAT_ID = min(
+    getattr(pyrogram.utils, "MIN_CHAT_ID", _CHAT_FLOOR), _CHAT_FLOOR,
+)
+pyrogram.utils.MIN_CHANNEL_ID = min(
+    getattr(pyrogram.utils, "MIN_CHANNEL_ID", _CHANNEL_FLOOR),
+    _CHANNEL_FLOOR,
+    _min_channel - 1,
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -84,6 +94,13 @@ async def keepalive_ping():
 #  Main entry
 # ═══════════════════════════════════════════════════════════════════════
 async def main():
+    missing = [k for k, v in REQUIRED_SETTINGS.items() if not v]
+    if missing:
+        LOGGER(__name__).error(
+            "Missing required environment variables: " + ", ".join(missing)
+        )
+        return
+
     clients = []
     for cfg in BOTS:
         if not cfg.get("token") or not cfg.get("channel_id"):
@@ -101,27 +118,37 @@ async def main():
         LOGGER(__name__).error("No bot tokens configured. Exiting.")
         return
 
+    # One failing bot must not take the others down.
+    started = []
     for bot in clients:
-        await bot.start()
+        try:
+            await bot.start()
+            started.append(bot)
+        except Exception as e:
+            LOGGER(__name__).error(f"[{bot.bot_id}] failed to start, skipping it: {e}")
 
-    for bot in clients:
-        bot._all_clients = clients
+    if not started:
+        LOGGER(__name__).error("No bot could start. Exiting.")
+        return
+
+    for bot in started:
+        bot._all_clients = started
 
     scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
     scheduler.add_job(
         premium_cleanup_task, "interval", seconds=300,
-        args=[clients], misfire_grace_time=60, coalesce=True, max_instances=1,
+        args=[started], misfire_grace_time=60, coalesce=True, max_instances=1,
     )
     scheduler.add_job(
         autodelete_task, "interval", seconds=20,
-        args=[clients], misfire_grace_time=30, coalesce=True, max_instances=1,
+        args=[started], misfire_grace_time=30, coalesce=True, max_instances=1,
     )
     scheduler.add_job(
         keepalive_ping, "interval", seconds=240,
         misfire_grace_time=60, coalesce=True, max_instances=1,
     )
     scheduler.add_job(
-        daily_reset_task, "cron", hour=0, minute=0, args=[clients],
+        daily_reset_task, "cron", hour=0, minute=0, args=[started],
     )
     scheduler.start()
 
@@ -130,8 +157,8 @@ async def main():
     await web.TCPSite(app, "0.0.0.0", int(PORT)).start()
 
     LOGGER(__name__).info(
-        f"✅ {len(clients)} bot(s) running: "
-        f"{', '.join(b.bot_id for b in clients)}"
+        f"✅ {len(started)} bot(s) running: "
+        f"{', '.join(b.bot_id for b in started)}"
     )
 
     await asyncio.Event().wait()

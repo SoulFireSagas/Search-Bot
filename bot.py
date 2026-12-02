@@ -5,7 +5,6 @@ import pytz
 from datetime import datetime
 from pyrogram import Client
 from pyrogram.enums import ParseMode
-import sys
 
 from config import (
     APP_ID, API_HASH, TG_BOT_WORKERS, OWNER_ID,
@@ -13,6 +12,7 @@ from config import (
 )
 from database.database import SS_BOTZ
 from database.db_premium import PremiumDB
+from database.shortlinks import ShortLinkDB
 
 
 name = """
@@ -43,6 +43,7 @@ class Bot(Client):
         # Per-bot DB instances (they share ONE Mongo client)
         self.db   = SS_BOTZ(DB_URI, DB_NAME, bot_id)
         self.prem = PremiumDB(DB_URI, DB_NAME, bot_id)
+        self.sl   = ShortLinkDB(bot_id)        # shortener tokens
 
         # Per-bot in-memory state
         self.pending          = {}
@@ -98,12 +99,18 @@ class Bot(Client):
                 f"Current Value: {self.channel_id}"
             )
             self.LOGGER(__name__).info("\nBot Stopped. Join https://t.me/SSbotz_Support")
-            sys.exit(1)
+            # Only THIS bot fails: disconnect it and let main.py carry on with the others.
+            try:
+                await super().stop()
+            except Exception:
+                pass
+            raise RuntimeError(f"[{self.bot_id}] DB channel check failed") from e
 
         self.set_parse_mode(ParseMode.HTML)
         self.username = usr_bot_me.username
 
         await self.db.ensure_indexes()
+        await self.sl.ensure_indexes()
 
         self.LOGGER(__name__).info(
             f"[{self.bot_id}] Bot @{self.username} running. "

@@ -1,7 +1,7 @@
 # plugins/start.py
 import asyncio
 import time
-import random
+import secrets
 import string as ss_botz
 from datetime import datetime, timedelta
 from pyrogram import Client, filters
@@ -12,16 +12,68 @@ from pyrogram.types import (
 from pyrogram.errors import FloodWait
 
 from bot import Bot
-from config import OWNER_ID, OWNER, BAN_SUPPORT, ADMIN_CHANNEL
+from config import (
+    OWNER_ID, OWNER, BAN_SUPPORT, ADMIN_CHANNEL,
+    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
+)
 from helper_func import (
     encode, decode, get_messages, is_subscribed, get_shortlink,
-    get_exp_time, is_sub, admin,
+    get_exp_time, is_sub, admin, flood_wait,
     is_request_flood, log_request_attempt,
 )
 
 
-def _wait(e) -> int:
-    return int(getattr(e, "value", None) or getattr(e, "x", None) or 1)
+# ═══════════════════════════════════════════════════════════════════════
+#  START PARAMETER
+#    <code>          normal file link (base64 of "get-...")
+#    sl_<token>      one-time shortener token  (per user, expires)
+#    verify_<token>  one-time verification token (per user, expires)
+#    yu3elk<code>7   OLD static shortener wrapper — no longer trusted
+# ═══════════════════════════════════════════════════════════════════════
+SHORT_PREFIX  = "sl_"
+VERIFY_PREFIX = "verify_"
+LEGACY_PREFIX = "yu3elk"
+
+
+def _parse_param(param):
+    """Return (kind, value). kind is one of: none, verify, short, code."""
+    if not param:
+        return "none", None
+    if param.startswith(VERIFY_PREFIX):
+        return "verify", param[len(VERIFY_PREFIX):]
+    if param.startswith(SHORT_PREFIX):
+        return "short", param[len(SHORT_PREFIX):]
+    if param.startswith(LEGACY_PREFIX):
+        # Old links are never trusted: the code inside is treated like a
+        # normal file link, so the user just goes through the normal flow
+        # (and gets a fresh shortener link if one is needed).
+        return "code", param[len(LEGACY_PREFIX):-1]
+    return "code", param
+
+
+def _valid_url(u) -> bool:
+    return isinstance(u, str) and u.startswith(("http://", "https://", "tg://"))
+
+
+def _api_ready(cfg: dict) -> bool:
+    return bool(cfg.get("api")) and bool(cfg.get("url")) \
+        and cfg["api"] != "Not Set" and cfg["url"] != "Not Set"
+
+
+def _expire_date(seconds):
+    # naive local time on purpose: Pyrogram converts it with .timestamp(),
+    # which assumes local time (utcnow() made links expire instantly outside UTC)
+    return datetime.now() + timedelta(seconds=seconds) if seconds else None
+
+
+def _link_markup(open_label, open_url, tut_label, tutorial, prem_url):
+    first = [InlineKeyboardButton(open_label, url=open_url)]
+    if _valid_url(tutorial):                       # "Not Set" is not a URL
+        first.append(InlineKeyboardButton(tut_label, url=tutorial))
+    rows = [first]
+    if _valid_url(prem_url):
+        rows.append([InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)])
+    return InlineKeyboardMarkup(rows)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -43,12 +95,63 @@ async def send_photo_cached(client: Bot, message: Message, photo: str, **kw):
 
 
 # ═══════════════════════════════════════════════════════════════════════
+#  VERIFICATION PAGE  (per-user random token, expires, minimum time)
+# ═══════════════════════════════════════════════════════════════════════
+async def _send_verify_page(client: Bot, message: Message, verify: dict,
+                            raw_param: str, cfg: dict, vry_exp: int):
+    user_id = message.from_user.id
+    token = "".join(
+        secrets.choice(ss_botz.ascii_letters + ss_botz.digits) for _ in range(10)
+    )
+    try:
+        short = await get_shortlink(
+            cfg["url"], cfg["api"],
+            f"https://telegram.dog/{client.username}?start={VERIFY_PREFIX}{token}",
+        )
+    except Exception as e:
+        print(f"[{client.bot_id}] verify shortlink failed: {e}")
+        return await message.reply(
+            "⚠️ The verification service is unavailable right now. "
+            "Please try again in a few minutes.",
+            quote=True,
+        )
+
+    # remember the token, when it was made, and the link the user came for
+    verify.update({
+        "verify_token": token,
+        "token_time": time.time(),
+        "verify_payload": raw_param or "",
+        "is_verified": False,
+        "link": "",
+    })
+    await client.db.db_update_verify_status(user_id, verify)
+
+    prem_url = await client.db.get_premium_url()
+    return await send_photo_cached(
+        client, message, client.shortener_pic,
+        caption=(
+            f"<b>Your token has expired. Please refresh your token to continue.</b>\n\n"
+            f"<b>Token Timeout:</b> {get_exp_time(vry_exp)}\n\n"
+            f"<b>What is the token?</b>\n\n"
+            f"This is an ads token. Passing one ad allows you to use the bot "
+            f"for {get_exp_time(vry_exp)}."
+        ),
+        reply_markup=_link_markup(
+            "• ᴏᴘᴇɴ ʟɪɴᴋ •", short, '• ᴛᴜᴛᴏʀɪᴀʟ •', cfg.get("tutorial"), prem_url,
+        ),
+        quote=True,
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════
 #  START COMMAND
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('start') & filters.private)
 async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
+    is_admin = user_id == OWNER_ID or await client.db.admin_exist(user_id)
     is_premium = await client.prem.is_premium_user(user_id)
+    privileged = is_admin or is_premium           # skips force-sub, shortener, verification
 
     # banned?  (single lookup, not the whole ban list)
     if await client.db.ban_user_exist(user_id):
@@ -60,165 +163,101 @@ async def start_command(client: Bot, message: Message):
             ),
         )
 
-    # force-sub?
-    if not await is_subscribed(client, user_id):
-        return await not_joined(client, message)
-
-    # verification?
-    if await client.db.verification_status():
-        cfg = await client.db.get_verification_cfg()
-        vry_url = cfg["url"]
-        vry_api = cfg["api"]
-        vry_tut = cfg["tutorial"]
-        vry_exp = await client.db.get_verify_expire()
-
-        if user_id == OWNER_ID or await client.db.admin_exist(user_id):
-            verify = {"is_verified": True, "verify_token": None,
-                      "verified_time": time.time(), "link": ""}
-        else:
-            verify = await client.db.get_verify_status(user_id)
-
-            if vry_url and vry_api:
-                if verify["is_verified"] and vry_exp < (time.time() - verify["verified_time"]):
-                    await client.db.update_verify_status(user_id, is_verified=False)
-
-                if "verify_" in message.text:
-                    _, token = message.text.split("_", 1)
-                    if verify["verify_token"] != token:
-                        return await message.reply(
-                            "Your token is invalid or expired. Try again by clicking /start."
-                        )
-                    await client.db.update_verify_status(
-                        user_id, is_verified=True, verified_time=time.time()
-                    )
-                    cur = await client.db.get_verify_count(user_id)
-                    await client.db.set_verify_count(user_id, cur + 1)
-                    return await message.reply(
-                        f"✅ Verified! Valid for {get_exp_time(vry_exp)}.",
-                        quote=True,
-                    )
-
-                if not verify["is_verified"] and not is_premium:
-                    token = ''.join(random.choices(ss_botz.ascii_letters + ss_botz.digits, k=10))
-                    await client.db.update_verify_status(user_id, verify_token=token, link="")
-                    short = await get_shortlink(
-                        vry_url, vry_api,
-                        f"https://telegram.dog/{client.username}?start=verify_{token}",
-                    )
-                    prem_url = await client.db.get_premium_url()
-                    return await send_photo_cached(
-                        client, message, client.shortener_pic,
-                        caption=(
-                            f"<b>Your token has expired. Please refresh your token to continue.</b>\n\n"
-                            f"<b>Token Timeout:</b> {get_exp_time(vry_exp)}\n\n"
-                            f"<b>What is the token?</b>\n\n"
-                            f"This is an ads token. Passing one ad allows you to use the bot "
-                            f"for {get_exp_time(vry_exp)}."
-                        ),
-                        reply_markup=InlineKeyboardMarkup([
-                            [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ •", url=short),
-                             InlineKeyboardButton('• ᴛᴜᴛᴏʀɪᴀʟ •', url=vry_tut)],
-                            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
-                        ]),
-                        quote=True,
-                    )
-
-    file_auto_del = await client.db.get_del_timer()
-
+    # Register the user FIRST. Verification state lives on the user's
+    # document, so it cannot be stored for someone who isn't saved yet.
     if not await client.db.present_user(user_id):
         try:
             await client.db.add_user(user_id)
         except Exception:
             pass
 
-    text = message.text
+    raw = message.command[1] if len(message.command) > 1 else None
+    kind, value = _parse_param(raw)
 
-    if len(text) > 7:
-        try:
-            basic = text.split(" ", 1)[1]
-            if basic.startswith("yu3elk"):
-                base64_string = basic[6:-1]
-            else:
-                base64_string = basic
+    # force-sub?  (owner, admins and premium users are skipped inside)
+    if not await is_subscribed(client, user_id):
+        return await not_joined(client, message)
 
-            if await client.db.get_shortner_status():
-                if not is_premium and user_id != OWNER_ID and not basic.startswith("yu3elk"):
-                    await short_url(client, message, base64_string)
+    # ── verification (owner, admins and premium users never need it) ──
+    if not privileged and await client.db.verification_status():
+        cfg = await client.db.get_verification_cfg()
+        if _api_ready(cfg):
+            vry_exp = await client.db.get_verify_expire()
+            verify = await client.db.get_verify_status(user_id)
+
+            verified_at = float(verify.get("verified_time") or 0)
+            if verify.get("is_verified") and vry_exp < time.time() - verified_at:
+                await client.db.update_verify_status(user_id, is_verified=False)
+                verify = await client.db.get_verify_status(user_id)   # fresh copy
+
+            if kind == "verify":
+                stored = verify.get("verify_token") or ""
+                if not value or not stored or stored != value:
+                    return await message.reply(
+                        "❌ Your token is invalid or expired. Try again by clicking /start."
+                    )
+                token_time = float(verify.get("token_time") or 0)
+                if token_time:      # tokens made by older versions have no timestamp
+                    age = time.time() - token_time
+                    if age > SHORT_TOKEN_TTL:
+                        return await message.reply(
+                            "⌛ This token has expired. Click /start to get a new one."
+                        )
+                    if age < MIN_TOKEN_SECONDS:
+                        return await message.reply(
+                            "⚠️ Please open the link and finish it before coming back."
+                        )
+
+                saved = verify.get("verify_payload") or ""
+                verify.update({
+                    "is_verified": True, "verified_time": time.time(),
+                    "verify_token": "", "token_time": 0,
+                    "verify_payload": "", "link": "",
+                })
+                await client.db.db_update_verify_status(user_id, verify)
+                cur = await client.db.get_verify_count(user_id)
+                await client.db.set_verify_count(user_id, cur + 1)
+                await message.reply(
+                    f"✅ Verified! Valid for {get_exp_time(vry_exp)}.",
+                    quote=True,
+                )
+                if not saved:
                     return
+                # carry on with the file link the user originally opened
+                raw = saved
+                kind, value = _parse_param(raw)
 
-        except Exception as e:
-            print(f"Error processing start payload: {e}")
-            return
-
-        try:
-            string = await decode(base64_string)
-            args = string.split("-")
-            if len(args) == 3:
-                start = int(int(args[1]) / abs(client.db_channel.id))
-                end = int(int(args[2]) / abs(client.db_channel.id))
-                ids = range(start, end + 1) if start <= end else list(range(start, end - 1, -1))
-            elif len(args) == 2:
-                ids = [int(int(args[1]) / abs(client.db_channel.id))]
-            else:
-                return
-        except Exception as e:
-            print(f"decode error: {e}")
-            return
-
-        temp = await message.reply("<b>Please wait...</b>")
-        try:
-            messages = await get_messages(client, ids)
-        except Exception as e:
-            await message.reply_text("Something went wrong!")
-            print(f"get_messages error: {e}")
-            return
-        finally:
-            await temp.delete()
-
-        sent_msgs = []
-        custom = await client.db.get_custom_caption()
-        hide = await client.db.get_hide_caption()
-        btn_on = await client.db.get_button_status()
-        btn = await client.db.get_button()
-        protect = await client.db.get_protect_content()
-
-        for msg in messages:
-            orig = msg.caption.html if msg.caption else ""
-            caption = f"{orig}\n\n{custom}" if (custom and not hide) else orig
-            markup = InlineKeyboardMarkup([[InlineKeyboardButton(btn['text'], url=btn['url'])]]) if btn_on else None
-
-            try:
-                snt = await msg.copy(
-                    chat_id=user_id, caption=caption,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=markup,
-                    protect_content=protect,
+            elif not verify.get("is_verified"):
+                return await _send_verify_page(
+                    client, message, verify,
+                    raw if kind in ("code", "short") else "", cfg, vry_exp,
                 )
-                await asyncio.sleep(0.5)
-                sent_msgs.append(snt)
-            except FloodWait as e:
-                await asyncio.sleep(_wait(e))
-                snt = await msg.copy(
-                    chat_id=user_id, caption=caption,
-                    parse_mode=ParseMode.HTML,
-                    reply_markup=markup,
-                    protect_content=protect,
-                )
-                sent_msgs.append(snt)
-            except Exception:
-                pass
 
-        # Auto-delete is queued in Mongo and handled by the scheduler
-        # (no sleeping inside the handler, survives restarts/sleep).
-        if file_auto_del > 0 and sent_msgs:
-            note = await message.reply(
-                f"<b>Tʜɪs Fɪʟᴇ ᴡɪʟʟ ʙᴇ Dᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
+    # ── which file code are we delivering? ──
+    code = value if kind == "code" else None
+    redeemed = False
+
+    if kind == "short":
+        status, tok_code = await client.sl.consume(value, user_id, MIN_TOKEN_SECONDS)
+        if status == "ok":
+            code, redeemed = tok_code, True
+        elif status == "too_fast":
+            return await message.reply(
+                "⚠️ Please open the link and finish it before coming back.",
+                quote=True,
             )
-            ids_to_delete = [m.id for m in sent_msgs] + [note.id]
-            await client.db.add_autodel(user_id, ids_to_delete, file_auto_del)
-    else:
-        # welcome screen
-        await send_photo_cached(
+        elif status == "expired" and tok_code:
+            code = tok_code            # goes through the gate below → fresh link
+        else:
+            return await message.reply(
+                "❌ This link is invalid, expired or already used.\n\n"
+                "Please open the original file link again.",
+                quote=True,
+            )
+
+    # ── welcome screen (plain /start) ──
+    if not code:
+        return await send_photo_cached(
             client, message, client.start_pic,
             caption=client.start_msg.format(
                 first=message.from_user.first_name,
@@ -235,29 +274,139 @@ async def start_command(client: Bot, message: Message):
             message_effect_id=5104841245755180586,
         )
 
+    # ── shortener gate (owner, admins and premium users skip it) ──
+    if not redeemed and not privileged and await client.db.get_shortner_status():
+        if await short_url(client, message, code):
+            return
+
+    await _deliver_files(client, message, code)
+
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SHORTLINK WRAPPER
+#  DELIVER THE FILES
 # ═══════════════════════════════════════════════════════════════════════
-async def short_url(client: Bot, message: Message, base64_string: str):
-    cfg = await client.db.get_shortener_cfg()
-    if cfg["api"] == "Not Set" or cfg["url"] == "Not Set":
+async def _deliver_files(client: Bot, message: Message, code: str):
+    user_id = message.from_user.id
+    file_auto_del = await client.db.get_del_timer()
+
+    try:
+        string = await decode(code)
+        args = string.split("-")
+        if args[0] != "get":
+            raise ValueError("not a file link")
+        mult = abs(client.db_channel.id)
+
+        def _msg_id(x):
+            # exact integer maths (the old float division lost precision on big ids)
+            q, r = divmod(int(x), mult)
+            if r:
+                raise ValueError("bad id")
+            return q
+
+        if len(args) == 3:
+            start, end = _msg_id(args[1]), _msg_id(args[2])
+            ids = range(start, end + 1) if start <= end else list(range(start, end - 1, -1))
+        elif len(args) == 2:
+            ids = [_msg_id(args[1])]
+        else:
+            raise ValueError("bad link")
+    except Exception as e:
+        print(f"decode error: {e}")
+        return await message.reply("❌ This link is invalid or broken.", quote=True)
+
+    temp = await message.reply("<b>Please wait...</b>")
+    try:
+        messages = await get_messages(client, ids)
+    except Exception as e:
+        await message.reply_text("Something went wrong!")
+        print(f"get_messages error: {e}")
         return
+    finally:
+        await temp.delete()
 
-    prem_link = f"https://t.me/{client.username}?start=yu3elk{base64_string}7"
-    short_link = await get_shortlink(cfg["url"], cfg["api"], prem_link)
-    tutorial = cfg["tutorial"]
+    sent_msgs = []
+    custom = await client.db.get_custom_caption()
+    hide = await client.db.get_hide_caption()
+    btn_on = await client.db.get_button_status()
+    btn = await client.db.get_button()
+    protect = await client.db.get_protect_content()
+
+    for msg in messages:
+        orig = msg.caption.html if msg.caption else ""
+        caption = f"{orig}\n\n{custom}" if (custom and not hide) else orig
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(btn['text'], url=btn['url'])]]) if btn_on else None
+
+        try:
+            snt = await msg.copy(
+                chat_id=user_id, caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+                protect_content=protect,
+            )
+            await asyncio.sleep(0.5)
+            sent_msgs.append(snt)
+        except FloodWait as e:
+            await asyncio.sleep(flood_wait(e))
+            try:
+                snt = await msg.copy(
+                    chat_id=user_id, caption=caption,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=markup,
+                    protect_content=protect,
+                )
+                sent_msgs.append(snt)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    if not sent_msgs:
+        return await message.reply(
+            "❌ The file could not be found. It may have been removed.",
+            quote=True,
+        )
+
+    # Auto-delete is queued in Mongo and handled by the scheduler
+    # (no sleeping inside the handler, survives restarts/sleep).
+    if file_auto_del > 0:
+        note = await message.reply(
+            f"<b>Tʜɪs Fɪʟᴇ ᴡɪʟʟ ʙᴇ Dᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
+        )
+        ids_to_delete = [m.id for m in sent_msgs] + [note.id]
+        await client.db.add_autodel(user_id, ids_to_delete, file_auto_del)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  SHORTLINK PAGE  — returns True if it replied, False if the shortener
+#  is not configured (the caller then delivers the files normally)
+# ═══════════════════════════════════════════════════════════════════════
+async def short_url(client: Bot, message: Message, code: str) -> bool:
+    cfg = await client.db.get_shortener_cfg()
+    if not _api_ready(cfg):
+        return False
+
+    token = await client.sl.create(message.from_user.id, code)
+    link = f"https://t.me/{client.username}?start={SHORT_PREFIX}{token}"
+    try:
+        short_link = await get_shortlink(cfg["url"], cfg["api"], link)
+    except Exception as e:
+        print(f"[{client.bot_id}] shortlink failed: {e}")
+        await message.reply(
+            "⚠️ The link service is unavailable right now. "
+            "Please try again in a few minutes.",
+            quote=True,
+        )
+        return True
+
     prem_url = await client.db.get_premium_url()
-
     await send_photo_cached(
         client, message, client.shortener_pic,
         caption=client.short_msg,
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("• ᴏᴘᴇɴ ʟɪɴᴋ", url=short_link),
-             InlineKeyboardButton("ᴛᴜᴛᴏʀɪᴀʟ •", url=tutorial)],
-            [InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)],
-        ]),
+        reply_markup=_link_markup(
+            "• ᴏᴘᴇɴ ʟɪɴᴋ", short_link, "ᴛᴜᴛᴏʀɪᴀʟ •", cfg.get("tutorial"), prem_url,
+        ),
     )
+    return True
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -288,7 +437,7 @@ async def not_joined(client: Bot, message: Message):
                     if mode == "on" and not data.username:
                         invite = await client.create_chat_invite_link(
                             chat_id=chat_id, creates_join_request=True,
-                            expire_date=datetime.utcnow() + timedelta(seconds=fs_exp) if fs_exp else None,
+                            expire_date=_expire_date(fs_exp),
                         )
                         link = invite.invite_link
                     else:
@@ -297,7 +446,7 @@ async def not_joined(client: Bot, message: Message):
                         else:
                             invite = await client.create_chat_invite_link(
                                 chat_id=chat_id,
-                                expire_date=datetime.utcnow() + timedelta(seconds=fs_exp) if fs_exp else None,
+                                expire_date=_expire_date(fs_exp),
                             )
                             link = invite.invite_link
 
@@ -345,12 +494,14 @@ async def not_joined(client: Bot, message: Message):
 @Bot.on_message(filters.command('profile') & filters.private)
 async def profile_cmd(client: Bot, message: Message):
     user = message.from_user
+    is_admin = user.id == OWNER_ID or await client.db.admin_exist(user.id)
     premium = await client.prem.is_premium_user(user.id)
 
-    if premium:
-        plan_line = "🔸 Plan: Premium"
-        details = await client.prem.check_user_plan(user.id)
-        details_line = f"🔸 Details: {details}"
+    if is_admin or premium:
+        plan_line = "🔸 Plan: Admin" if is_admin else "🔸 Plan: Premium"
+        details_line = ""
+        if premium:
+            details_line = f"🔸 Details: {await client.prem.check_user_plan(user.id)}"
         ads_line = "🔸 Ads: Disabled"
         req_line = "🔸 Requests: Enabled"
         footer = ""
@@ -394,7 +545,7 @@ async def cc_cmd(client: Bot, message: Message):
         "<blockquote expandable><b>— Usᴇʀ —</b>\n"
         "/start — start the bot\n"
         "/profile — your premium status and plan\n"
-        "/request &lt;name&gt; — request content (premium only)\n"
+        "/request &lt;name&gt; — request content (premium and admins)\n"
         "/help — help list\n\n"
         "<b>— Aᴅᴍɪɴ —</b>\n"
         "/settings — open settings panel\n"
@@ -417,13 +568,14 @@ async def cc_cmd(client: Bot, message: Message):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  /request  (premium only, max 3 per hour, per-bot)
+#  /request  (premium users and admins, max 3 per hour, per-bot)
 # ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command("request") & filters.private)
 async def request_command(client: Bot, message: Message):
     user = message.from_user
+    is_admin = user.id == OWNER_ID or await client.db.admin_exist(user.id)
 
-    if not await client.prem.is_premium_user(user.id):
+    if not is_admin and not await client.prem.is_premium_user(user.id):
         prem_url = await client.db.get_premium_url()
         return await message.reply(
             "❌ Only premium users can make requests.",
@@ -488,7 +640,7 @@ async def fallback_text_handler(client: Bot, message: Message):
     if (message.chat.id, uid) in client.pending:
         return
     text = (message.text or "").strip()
-    if text.startswith("/") and text[1:].split()[0].split("@")[0].lower() in {
+    if text.startswith("/") and (text[1:].split() or [""])[0].split("@")[0].lower() in {
         "start", "help", "request", "profile"
     }:
         return

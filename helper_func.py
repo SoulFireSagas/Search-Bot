@@ -12,6 +12,13 @@ from pyrogram.errors import FloodWait
 
 
 # ═══════════════════════════════════════════════════════════════════════
+#  FLOODWAIT  (works with both the old `.x` and the new `.value` attribute)
+# ═══════════════════════════════════════════════════════════════════════
+def flood_wait(e) -> int:
+    return int(getattr(e, "value", None) or getattr(e, "x", None) or 1)
+
+
+# ═══════════════════════════════════════════════════════════════════════
 #  ADMIN FILTER  (per-bot — checks the bot's own admin list)
 # ═══════════════════════════════════════════════════════════════════════
 async def check_admin(filter, client, update):
@@ -27,13 +34,25 @@ async def check_admin(filter, client, update):
 
 
 # ═══════════════════════════════════════════════════════════════════════
+#  PRIVILEGED USERS  (owner, this bot's admins, active premium users)
+#  They skip force-sub, the shortener and verification.
+# ═══════════════════════════════════════════════════════════════════════
+async def is_privileged(client, user_id) -> bool:
+    if user_id == OWNER_ID:
+        return True
+    if await client.db.admin_exist(user_id):
+        return True
+    return await client.prem.is_premium_user(user_id)
+
+
+# ═══════════════════════════════════════════════════════════════════════
 #  FORCE-SUB FILTERS  (per-bot — uses client.db)
 # ═══════════════════════════════════════════════════════════════════════
 async def is_subscribed(client, user_id):
     channel_ids = await client.db.show_channels()
     if not channel_ids:
         return True
-    if user_id == OWNER_ID:
+    if await is_privileged(client, user_id):
         return True
     for cid in channel_ids:
         if not await is_sub(client, user_id, cid):
@@ -91,7 +110,7 @@ async def get_messages(client, message_ids):
                 chat_id=client.db_channel.id, message_ids=batch
             )
         except FloodWait as e:
-            await asyncio.sleep(e.x)
+            await asyncio.sleep(flood_wait(e))
             msgs = await client.get_messages(
                 chat_id=client.db_channel.id, message_ids=batch
             )
