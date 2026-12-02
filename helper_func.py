@@ -49,6 +49,23 @@ def get_exp_time(seconds: int) -> str:
         parts.append(f"{secs}s")
     return " ".join(parts)
 
+def get_readable_time(seconds: int) -> str:
+    seconds = int(seconds or 0)
+    if seconds <= 0:
+        return "0s"
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    parts = []
+    if days:
+        parts.append(f"{days}d")
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if secs or not parts:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
 
 def parse_duration(raw: str):
     if not raw:
