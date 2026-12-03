@@ -7,7 +7,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pyrogram.errors import FloodWait
 
 from config import (
-    BOTS, PORT, REQUIRED_SETTINGS, LOGGER,
+    BOTS, PORT, PING_URL, REQUIRED_SETTINGS, LOGGER,
 )
 from bot import Bot
 from database.mongo import get_client, close_client
@@ -16,6 +16,9 @@ from helper_func import flood_wait
 
 
 _log = LOGGER("main")
+
+# H3: a process-wide reference to every running Bot so /fbroadcast works
+Bot._ALL_BOTS = []
 
 
 def _listen_port() -> int:
@@ -52,11 +55,55 @@ async def _autodel_worker(bots: list[Bot], stop_event: asyncio.Event):
                         try:
                             await b.delete_messages(chat_id=chat_id, message_ids=msg_ids)
                         except Exception:
-                            pass
+                            # M1 FIX: re-queue a failure instead of dropping it forever
+                            try:
+                                delay = 60
+                                await b.db.add_autodel(chat_id, msg_ids, delay)
+                            except Exception:
+                                pass
                     except Exception:
-                        pass
+                        # M1 FIX: re-queue non-FloodWait failures too
+                        try:
+                            delay = 60
+                            await b.db.add_autodel(chat_id, msg_ids, delay)
+                        except Exception:
+                            pass
             except Exception as e:
                 _log.warning(f"[{b.bot_id}] autodel tick error: {e}")
+
+
+async def _ping_worker(stop_event: asyncio.Event):
+    """M4: keeps free hosts awake by pinging PING_URL every 4 minutes."""
+    if not PING_URL:
+        return
+    async with aiohttp.ClientSession() as session:
+        while not stop_event.is_set():
+            try:
+                async with session.get(
+                    PING_URL, timeout=aiohttp.ClientTimeout(total=15)
+                ) as resp:
+                    _log.info(f"ping {PING_URL} -> {resp.status}")
+            except Exception as e:
+                _log.warning(f"ping error: {e}")
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=240)
+            except asyncio.TimeoutError:
+                pass
+
+
+async def _premium_cleanup_worker(bots: list[Bot], stop_event: asyncio.Event):
+    """M5: removes expired premium rows every 30 minutes."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=1800)
+            break
+        except asyncio.TimeoutError:
+            pass
+        for b in bots:
+            try:
+                await b.prem.remove_expired_users()
+            except Exception as e:
+                _log.warning(f"[{b.bot_id}] premium cleanup error: {e}")
 
 
 async def _start_one_bot(cfg: dict) -> Bot | None:
@@ -108,7 +155,10 @@ async def main():
         close_client()
         return
 
-    # Start HTTP health server using routes from web/route.py
+    # H3: publish the registry so /fbroadcast can see every running bot
+    Bot._ALL_BOTS = started_bots
+
+    # Start HTTP health server
     port = _listen_port()
     app = web.Application()
     app.add_routes(routes)
@@ -118,7 +168,7 @@ async def main():
     await site.start()
     _log.info(f"HTTP server listening on 0.0.0.0:{port}")
 
-    # Start background scheduler & persisted auto-delete worker
+    # Scheduler for anything that wants it (premium cleanup also runs as a task)
     scheduler = AsyncIOScheduler()
     scheduler.start()
 
@@ -132,6 +182,8 @@ async def main():
 
     tasks = [
         asyncio.create_task(_autodel_worker(started_bots, stop_event)),
+        asyncio.create_task(_premium_cleanup_worker(started_bots, stop_event)),
+        asyncio.create_task(_ping_worker(stop_event)),
     ]
 
     try:
@@ -160,6 +212,7 @@ async def main():
         except Exception:
             pass
 
+        Bot._ALL_BOTS = []
         close_client()
         _log.info("Shutdown complete.")
 
