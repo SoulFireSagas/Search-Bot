@@ -1,5 +1,6 @@
 # plugins/spoiler_img.py
 import os
+import base64
 import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import Message
@@ -19,22 +20,24 @@ async def _upload_media_to_imgbb(bot: Bot, target_msg: Message) -> str | None:
         if not tmp_path or not os.path.exists(tmp_path):
             return None
 
+        with open(tmp_path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+
         async with aiohttp.ClientSession() as session:
-            with open(tmp_path, "rb") as f:
-                data = aiohttp.FormData()
-                data.add_field("key", IMGBB_API_KEY)
-                data.add_field("image", f, filename=os.path.basename(tmp_path))
-                async with session.post(
-                    "https://api.imgbb.com/1/upload",
-                    data=data,
-                    timeout=aiohttp.ClientTimeout(total=30),
-                ) as resp:
-                    payload = await resp.json(content_type=None)
-                    if resp.status == 200 and payload.get("success"):
-                        info = payload.get("data") or {}
-                        return info.get("url") or info.get("display_url")
-    except Exception as e:
-        print(f"[{getattr(bot, 'bot_id', 'bot')}] /img upload error: {e}")
+            async with session.post(
+                "https://api.imgbb.com/1/upload",
+                params={"key": IMGBB_API_KEY},
+                data={"image": b64},
+                timeout=aiohttp.ClientTimeout(total=60),
+            ) as resp:
+                payload = await resp.json(content_type=None)
+
+        if payload.get("success"):
+            info = payload.get("data") or {}
+            url = info.get("url") or info.get("display_url")
+            if url:
+                return url
+            return None
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -74,7 +77,10 @@ async def img_to_link_cmd(bot: Bot, message: Message):
     status = await message.reply_text("<b>⏳ Uploading to ImgBB...</b>", quote=True)
     url = await _upload_media_to_imgbb(bot, target)
     if not url:
-        return await status.edit_text("❌ Failed to upload image to ImgBB.")
+        return await status.edit_text(
+            "❌ Failed to upload image to ImgBB.\n"
+            "<i>Check the bot logs for the exact reason (key set? API rejection? download?).</i>"
+        )
 
     await status.edit_text(
         f"<b>✅ Uploaded to ImgBB</b>\n\n<code>{url}</code>",
