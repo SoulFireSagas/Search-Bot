@@ -3,6 +3,7 @@ import asyncio
 import time
 import os
 import tempfile
+import base64
 from datetime import datetime
 import aiohttp
 from pyrogram import Client, filters
@@ -95,80 +96,45 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
         pass
 
 
-async def _upload_to_imgbb(client: Bot, msg: Message) -> str:
+async def _upload_to_imgbb(client, msg) -> str:
+    """Upload to ImgBB; fall back to the Telegram file_id (and log why)."""
+    log = client.LOGGER(__name__)
     tg_file_id = msg.photo.file_id if getattr(msg, "photo", None) else ""
     if not IMGBB_API_KEY:
+        log.warning("IMGBB_API_KEY is empty -> using Telegram file_id instead")
         return tg_file_id
-    tmp_path = None
+
+    path = None
     try:
-        tmp_path = await client.download_media(msg)
-        if not tmp_path or not os.path.exists(tmp_path):
+        path = await client.download_media(msg)
+        if not path or not os.path.exists(path):
+            log.warning("imgbb: download_media returned nothing")
             return tg_file_id
-        async with aiohttp.ClientSession() as session:
-            with open(tmp_path, "rb") as f:
-                data = aiohttp.FormData()
-                data.add_field("key", IMGBB_API_KEY)
-                data.add_field("image", f, filename=os.path.basename(tmp_path))
-                async with session.post(
-                    "https://api.imgbb.com/1/upload",
-                    data=data,
-                    timeout=aiohttp.ClientTimeout(total=30),
-                ) as resp:
-                    payload = await resp.json(content_type=None)
-                    if resp.status == 200 and payload.get("success"):
-                        info = payload.get("data") or {}
-                        return info.get("url") or info.get("display_url") or tg_file_id
-    except Exception:
-        pass
+        with open(path, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+
+        async with aiohttp.ClientSession() as s:
+            async with s.post(
+                "https://api.imgbb.com/1/upload",
+                params={"key": IMGBB_API_KEY},
+                data={"image": b64},
+                timeout=aiohttp.ClientTimeout(total=60),
+            ) as r:
+                payload = await r.json(content_type=None)
+
+        if payload.get("success"):
+            d = payload.get("data") or {}
+            return d.get("url") or d.get("display_url") or tg_file_id
+        log.warning(f"imgbb rejected upload: {payload.get('error') or payload}")
+    except Exception as e:
+        log.warning(f"imgbb upload failed: {e!r}")
     finally:
-        if tmp_path and os.path.exists(tmp_path):
+        if path and os.path.exists(path):
             try:
-                os.remove(tmp_path)
+                os.remove(path)
             except Exception:
                 pass
     return tg_file_id
-
-
-async def _render_panel_by_key(client, key):
-    if key == "settings":
-        return await build_main_panel(client)
-    if key == "p_admin":
-        return await _admins_panel_text(client)
-    if key == "p_fsub":
-        return await _fsub_panel(client)
-    if key == "p_caption":
-        return await _caption_panel(client)
-    if key == "p_button":
-        return await _button_panel(client)
-    if key == "p_shortener":
-        return await _shortener_panel(client)
-    if key == "p_verification":
-        return await _verification_panel(client)
-    if key == "p_autodel":
-        return await _autodel_panel(client)
-    if key == "p_bans":
-        return await _bans_panel(client)
-    if key == "p_premium":
-        return await _premium_panel(client)
-    if key == "p_photo":
-        return await _photo_panel(client)
-    if key == "p_text":
-        return await _text_panel(client)
-    if key.startswith("p_pic_detail_"):
-        return await _photo_detail_panel(client, key.replace("p_pic_detail_", "", 1))
-    if key.startswith("p_txt_detail_"):
-        return await _text_detail_panel(client, key.replace("p_txt_detail_", "", 1))
-    if key == "p_stats":
-        return await _stats_panel(client)
-    if key == "fs_main":
-        return await _fs_main_panel(client)
-    if key == "fs_admin":
-        return await _fs_admins_panel(client)
-    if key == "fs_ban":
-        return await _fs_bans_panel(client)
-    if key == "fs_prem":
-        return await _fs_premium_panel(client)
-    return await build_main_panel(client)
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -670,272 +636,313 @@ async def _is_privileged_anywhere(user_id: int) -> bool:
 # ═══════════════════════════════════════════════════════════════════════
 #  PENDING INPUT CONSUMER
 # ═══════════════════════════════════════════════════════════════════════
+def _valid_uid(s):
+    n = _try_int(s)
+    return n if n is not None and len(str(abs(n))) >= 6 else None
+
+
+def _ids(text):
+    return [i for i in (_try_int(t) for t in text.split()) if i]
+
+
+def _parse_prem(text):
+    parts = text.split()
+    if len(parts) != 3:
+        return None
+    uid, val, unit = _try_int(parts[0]), _try_int(parts[1]), parts[2].lower()
+    return (uid, val, unit) if None not in (uid, val) and unit in "smhdy" and len(unit) == 1 else None
+
+
+_BAD_PREM = "❌ Format: <code>user_id value unit</code> (unit: s/m/h/d/y)"
+
+
+# ---- factories for the handlers that were copy-pasted -------------------
+def _timer(setter, back, ok):
+    async def h(client, message, text, extra):
+        n = _try_int(text)
+        if n is None or n < 0:
+            return False, "❌ Send ≥ 0 seconds.", back
+        if 0 < n < 60:
+            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", back
+        if n > 79200:
+            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", back
+        await getattr(client.db, setter)(n)
+        return True, ok(n), back
+    return h
+
+
+def _api_url(getter, setter, back, name):
+    async def h(client, message, text, extra):
+        if "|" not in text:
+            return False, "❌ Format: <code>API | URL</code>", back
+        api, url = [x.strip() for x in text.split("|", 1)]
+        if not url.startswith(("http://", "https://")):
+            return False, "❌ URL must start http(s)://", back
+        old = await getattr(client.db, getter)()
+        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
+        await getattr(client.db, setter)(api, url, tut)
+        return True, f"✅ {name} API+URL saved.", back
+    return h
+
+
+def _tutorial(getter, setter, back, name):
+    async def h(client, message, text, extra):
+        if not text.startswith(("http://", "https://")):
+            return False, "❌ Must start http(s)://", back
+        old = await getattr(client.db, getter)()
+        if "Not Set" in (old["api"], old["url"]):
+            return False, "⚠️ Set API+URL first.", back
+        await getattr(client.db, setter)(old["api"], old["url"], text)
+        return True, f"✅ {name} tutorial saved.", back
+    return h
+
+
+def _ban_add(skip, add, back, label):
+    async def h(client, message, text, extra):
+        toks = text.split()
+        if not toks:
+            return False, "❌ No IDs given.", back
+        added = skipped = 0
+        for tok in toks:
+            uid = _valid_uid(tok)
+            if uid is None or await skip(client, uid):
+                skipped += 1
+                continue
+            await add(client, uid)
+            added += 1
+        return True, f"✅ {label} {added}, skipped {skipped}.", back
+    return h
+
+
+def _unban(list_all, remove, back, label, exists=None):
+    async def h(client, message, text, extra):
+        if text.lower() == "all":
+            for uid in await list_all(client):
+                await remove(client, uid)
+            return True, f"✅ {label} list cleared.", back
+        ids = _ids(text)
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", back
+        n = 0
+        for uid in ids:
+            if exists is None or await exists(client, uid):
+                await remove(client, uid)
+                n += 1
+        return True, f"✅ {label} unbanned {n}.", back
+    return h
+
+
+def _prem_remove(is_prem, remove, back, label):
+    async def h(client, message, text, extra):
+        ids = _ids(text)
+        if not ids:
+            return False, "❌ Send user ID(s).", back
+        n = 0
+        for uid in ids:
+            if is_prem is None or await is_prem(client, uid):
+                await remove(client, uid)
+                n += 1
+        return True, f"✅ {label} premium removed for {n} user(s).", back
+    return h
+
+
+# ---- bespoke handlers ---------------------------------------------------
+async def _h_admin_add(client, message, text, extra):
+    uid = _valid_uid(text)
+    if uid is None:
+        return False, "❌ Invalid user ID.", "p_admin"
+    if await client.db.admin_exist(uid):
+        return False, f"⚠️ <code>{uid}</code> already admin.", "p_admin"
+    await client.db.add_admin(uid)
+    return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
+
+
+async def _h_fsub_add(client, message, text, extra):
+    from pyrogram.enums import ChatMemberStatus, ChatType
+    cid = _try_int(text)
+    if cid is None or not str(cid).startswith("-100"):
+        return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
+    if await client.db.channel_exist(cid):
+        return False, "⚠️ Already exists.", "p_fsub"
+    try:
+        chat = await client.get_chat(cid)
+        if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
+            return False, "❌ Not a channel/supergroup.", "p_fsub"
+        me = await client.get_chat_member(chat.id, "me")
+        if me.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            return False, "❌ Bot must be admin there.", "p_fsub"
+    except Exception as e:
+        return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
+    await client.db.add_channel(cid)
+    return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
+
+
+async def _h_caption(client, message, text, extra):
+    if not text:
+        return False, "❌ Caption cannot be empty.", "p_caption"
+    await client.db.set_custom_caption(text)
+    return True, "✅ Caption updated.", "p_caption"
+
+
+async def _h_button(client, message, text, extra):
+    if "|" not in text:
+        return False, "❌ Format: <code>Text | https://t.me/link</code>", "p_button"
+    label, url = [x.strip() for x in text.split("|", 1)]
+    if not label or not url.startswith(("http://", "https://", "tg://")):
+        return False, "❌ Invalid text or URL.", "p_button"
+    await client.db.set_button(label, url)
+    return True, "✅ Button updated.", "p_button"
+
+
+async def _h_vry_exp(client, message, text, extra):
+    n = _try_int(text)
+    if n is None or n <= 0:
+        return False, "❌ Send a positive integer (seconds).", "p_verification"
+    await client.db.set_verify_expire(n)
+    return True, f"✅ Verify expiry: <code>{n}s</code>.", "p_verification"
+
+
+async def _h_prem_url(client, message, text, extra):
+    if not text.startswith(("http://", "https://", "tg://")):
+        return False, "❌ Must start http(s):// or tg://", "p_premium"
+    await client.db.set_premium_url(text)
+    return True, "✅ Buy URL updated.", "p_premium"
+
+
+async def _h_prem_add(client, message, text, extra):
+    p = _parse_prem(text)
+    if not p:
+        return False, _BAD_PREM, "p_premium"
+    exp = await client.prem.add_premium(*p)
+    return True, f"✅ <code>{p[0]}</code> premium until <code>{exp}</code>.", "p_premium"
+
+
+async def _h_fs_prem_add(client, message, text, extra):
+    p = _parse_prem(text)
+    if not p:
+        return False, _BAD_PREM, "fs_prem"
+    results = await global_add_premium(*p)
+    return True, f"✅ <code>{p[0]}</code> premium globally on: {', '.join(b for b, _ in results)}.", "fs_prem"
+
+
+async def _h_fs_admin_add(client, message, text, extra):
+    uid = _valid_uid(text)
+    if uid is None:
+        return False, "❌ Invalid user ID.", "fs_admin"
+    await global_add_admin(uid)
+    return True, f"✅ Global admin <code>{uid}</code> added.", "fs_admin"
+
+
+async def _h_pic_edit(client, message, text, extra):
+    key = extra.get("key")
+    back = f"p_pic_detail_{key}"
+    if not getattr(message, "photo", None):
+        return False, "❌ Send a photo.", back
+    saved = await _upload_to_imgbb(client, message)
+    if not saved:
+        return False, "❌ Failed to save photo.", back
+    client.photo_cache.pop(saved, None)
+    await client.db.set_media_custom(key, saved)
+    note = "" if saved.startswith("http") else "\n<i>ImgBB upload failed — saved Telegram file_id (see logs).</i>"
+    return True, f"✅ Photo updated for <code>{key}</code>.{note}", back
+
+
+async def _h_txt_edit(client, message, text, extra):
+    short_name = extra.get("short_name", "start")
+    key = _TEXT_SHORT_TO_KEY.get(short_name, short_name)
+    back = f"p_txt_detail_{short_name}"
+    if not text:
+        return False, "❌ Text cannot be empty.", back
+    await client.db.set_text_custom(key, text)
+    return True, f"✅ Text updated for <code>{key}</code>.", back
+
+
+# ---- ONE table instead of a 200-line if-chain ---------------------------
+async def _is_protected(client, uid):                       # per-bot ban skip rule
+    return (uid == OWNER_ID or await client.db.admin_exist(uid)
+            or await client.db.ban_user_exist(uid))
+
+
+_PENDING = {
+    "admin_add":   _h_admin_add,
+    "fsub_add":    _h_fsub_add,
+    "caption_set": _h_caption,
+    "button_set":  _h_button,
+    "shtr_api":    _api_url("get_shortener_cfg", "set_shortener_cfg", "p_shortener", "Shortener"),
+    "shtr_tut":    _tutorial("get_shortener_cfg", "set_shortener_cfg", "p_shortener", "Shortener"),
+    "vry_api":     _api_url("get_verification_cfg", "set_verification_cfg", "p_verification", "Verification"),
+    "vry_tut":     _tutorial("get_verification_cfg", "set_verification_cfg", "p_verification", "Verification"),
+    "vry_exp":     _h_vry_exp,
+    "dlt_set":     _timer("set_del_timer", "p_autodel",
+                          lambda n: f"✅ Auto-delete {'ON' if n else 'OFF'} — <code>{n}s</code>."),
+    "fs_set":      _timer("set_fs_timer", "p_fsub",
+                          lambda n: "✅ F-S link expiry: " + (f"{n}s" if n else "never expire") + "."),
+    "prem_url":    _h_prem_url,
+    "prem_add":    _h_prem_add,
+    "pic_edit":    _h_pic_edit,
+    "txt_edit":    _h_txt_edit,
+    "fs_admin_add": _h_fs_admin_add,
+    "fs_prem_add": _h_fs_prem_add,
+
+    "ban_add": _ban_add(_is_protected,
+                        lambda c, u: c.db.add_ban_user(u), "p_bans", "Banned"),
+    "fs_ban_add": _ban_add(lambda c, u: _is_privileged_anywhere(u),
+                           lambda c, u: global_add_ban(u), "fs_ban", "Globally banned"),
+
+    "unban_all": _unban(lambda c: c.db.get_ban_users(), lambda c, u: c.db.del_ban_user(u),
+                        "p_bans", "Ban", exists=lambda c, u: c.db.ban_user_exist(u)),
+    "fs_ban_rm": _unban(lambda c: global_list_bans(), lambda c, u: global_del_ban(u),
+                        "fs_ban", "Global ban"),
+
+    "prem_rm":    _prem_remove(lambda c, u: c.prem.is_premium_user(u),
+                               lambda c, u: c.prem.remove_premium(u), "p_premium", "Premium"),
+    "fs_prem_rm": _prem_remove(None, lambda c, u: global_remove_premium(u), "fs_prem", "Global"),
+}
+
+
 async def _process_pending(client, message, entry):
-    action = entry["action"]
-    extra = entry.get("extra") or {}
+    handler = _PENDING.get(entry["action"])
+    if not handler:
+        return False, "⚠️ Unknown action.", "settings"
     text = (message.text or "").strip()
+    return await handler(client, message, text, entry.get("extra") or {})
 
-    if action == "admin_add":
-        uid = _try_int(text)
-        if uid is None or len(str(abs(uid))) < 6:
-            return False, "❌ Invalid user ID.", "p_admin"
-        if await client.db.admin_exist(uid):
-            return False, f"⚠️ <code>{uid}</code> already admin.", "p_admin"
-        await client.db.add_admin(uid)
-        return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
 
-    if action == "fsub_add":
-        cid = _try_int(text)
-        if cid is None or not str(cid).startswith("-100"):
-            return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
-        if await client.db.channel_exist(cid):
-            return False, "⚠️ Already exists.", "p_fsub"
-        try:
-            chat = await client.get_chat(cid)
-            from pyrogram.enums import ChatMemberStatus, ChatType
-            if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
-                return False, "❌ Not a channel/supergroup.", "p_fsub"
-            bm = await client.get_chat_member(chat.id, "me")
-            if bm.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-                return False, "❌ Bot must be admin there.", "p_fsub"
-        except Exception as e:
-            return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
-        await client.db.add_channel(cid)
-        return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
+# ═══════════════════════════════════════════════════════════════════════
+#  PANEL ROUTER  (must stay at the bottom: references every panel above)
+# ═══════════════════════════════════════════════════════════════════════
+_PANELS = {
+    "settings":       build_main_panel,
+    "p_admin":        _admins_panel_text,
+    "p_fsub":         _fsub_panel,
+    "p_caption":      _caption_panel,
+    "p_button":       _button_panel,
+    "p_shortener":    _shortener_panel,
+    "p_verification": _verification_panel,
+    "p_autodel":      _autodel_panel,
+    "p_bans":         _bans_panel,
+    "p_premium":      _premium_panel,
+    "p_photo":        _photo_panel,
+    "p_text":         _text_panel,
+    "p_stats":        _stats_panel,
+    "fs_main":        _fs_main_panel,
+    "fs_admin":       _fs_admins_panel,
+    "fs_ban":         _fs_bans_panel,
+    "fs_prem":        _fs_premium_panel,
+}
+_PANEL_PREFIXES = {                      # prefix -> panel(client, suffix)
+    "p_pic_detail_": _photo_detail_panel,
+    "p_txt_detail_": _text_detail_panel,
+}
+PANEL_KEYS = frozenset(_PANELS)
+PANEL_PREFIXES = tuple(_PANEL_PREFIXES)
 
-    if action == "caption_set":
-        if not text:
-            return False, "❌ Caption cannot be empty.", "p_caption"
-        await client.db.set_custom_caption(text)
-        return True, "✅ Caption updated.", "p_caption"
 
-    if action == "button_set":
-        if "|" not in text:
-            return False, "❌ Format: <code>Text | https://t.me/link</code>", "p_button"
-        label, url = [x.strip() for x in text.split("|", 1)]
-        if not label or not url.startswith(("http://", "https://", "tg://")):
-            return False, "❌ Invalid text or URL.", "p_button"
-        await client.db.set_button(label, url)
-        return True, "✅ Button updated.", "p_button"
-
-    if action == "shtr_api":
-        if "|" not in text:
-            return False, "❌ Format: <code>API | URL</code>", "p_shortener"
-        api, url = [x.strip() for x in text.split("|", 1)]
-        if not url.startswith(("http://", "https://")):
-            return False, "❌ URL must start http(s)://", "p_shortener"
-        old = await client.db.get_shortener_cfg()
-        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
-        await client.db.set_shortener_cfg(api, url, tut)
-        return True, "✅ Shortener API+URL saved.", "p_shortener"
-
-    if action == "shtr_tut":
-        if not text.startswith(("http://", "https://")):
-            return False, "❌ Must start http(s)://", "p_shortener"
-        old = await client.db.get_shortener_cfg()
-        if old["api"] == "Not Set" or old["url"] == "Not Set":
-            return False, "⚠️ Set API+URL first.", "p_shortener"
-        await client.db.set_shortener_cfg(old["api"], old["url"], text)
-        return True, "✅ Shortener tutorial saved.", "p_shortener"
-
-    if action == "vry_api":
-        if "|" not in text:
-            return False, "❌ Format: <code>API | URL</code>", "p_verification"
-        api, url = [x.strip() for x in text.split("|", 1)]
-        if not url.startswith(("http://", "https://")):
-            return False, "❌ URL must start http(s)://", "p_verification"
-        old = await client.db.get_verification_cfg()
-        tut = old["tutorial"] if old["tutorial"] != "Not Set" else None
-        await client.db.set_verification_cfg(api, url, tut)
-        return True, "✅ Verification API+URL saved.", "p_verification"
-
-    if action == "vry_tut":
-        if not text.startswith(("http://", "https://")):
-            return False, "❌ Must start http(s)://", "p_verification"
-        old = await client.db.get_verification_cfg()
-        if old["api"] == "Not Set" or old["url"] == "Not Set":
-            return False, "⚠️ Set API+URL first.", "p_verification"
-        await client.db.set_verification_cfg(old["api"], old["url"], text)
-        return True, "✅ Verification tutorial saved.", "p_verification"
-
-    if action == "vry_exp":
-        n = _try_int(text)
-        if n is None or n <= 0:
-            return False, "❌ Send a positive integer (seconds).", "p_verification"
-        await client.db.set_verify_expire(n)
-        return True, f"✅ Verify expiry: <code>{n}s</code>.", "p_verification"
-
-    if action == "dlt_set":
-        n = _try_int(text)
-        if n is None or n < 0:
-            return False, "❌ Send ≥ 0 seconds.", "p_autodel"
-        if 0 < n < 60:
-            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_autodel"
-        if n > 79200:
-            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_autodel"
-        await client.db.set_del_timer(n)
-        state = "ON" if n > 0 else "OFF"
-        return True, f"✅ Auto-delete {state} — <code>{n}s</code>.", "p_autodel"
-
-    if action == "fs_set":
-        n = _try_int(text)
-        if n is None or n < 0:
-            return False, "❌ Send ≥ 0 seconds.", "p_fsub"
-        if 0 < n < 60:
-            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", "p_fsub"
-        if n > 79200:
-            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", "p_fsub"
-        await client.db.set_fs_timer(n)
-        state = f"{n}s" if n > 0 else "never expire"
-        return True, f"✅ F-S link expiry: {state}.", "p_fsub"
-
-    if action == "ban_add":
-        ids = text.split()
-        if not ids:
-            return False, "❌ No IDs given.", "p_bans"
-        added, skipped = 0, 0
-        for tok in ids:
-            uid = _try_int(tok)
-            if uid is None or len(str(abs(uid))) < 6:
-                skipped += 1
-                continue
-            if await client.db.admin_exist(uid) or uid == OWNER_ID:
-                skipped += 1
-                continue
-            if await client.db.ban_user_exist(uid):
-                skipped += 1
-                continue
-            await client.db.add_ban_user(uid)
-            added += 1
-        return True, f"✅ Banned {added}, skipped {skipped}.", "p_bans"
-
-    if action == "unban_all":
-        if text.lower() == "all":
-            for uid in await client.db.get_ban_users():
-                await client.db.del_ban_user(uid)
-            return True, "✅ Ban list cleared.", "p_bans"
-        ids = [_try_int(t) for t in text.split()]
-        ids = [i for i in ids if i]
-        if not ids:
-            return False, "❌ Send <code>all</code> or user IDs.", "p_bans"
-        removed = 0
-        for uid in ids:
-            if await client.db.ban_user_exist(uid):
-                await client.db.del_ban_user(uid)
-                removed += 1
-        return True, f"✅ Unbanned {removed}.", "p_bans"
-
-    if action == "prem_add":
-        parts = text.split()
-        if len(parts) != 3:
-            return False, "❌ Format: <code>user_id value unit</code>", "p_premium"
-        uid = _try_int(parts[0])
-        val = _try_int(parts[1])
-        unit = parts[2].lower()
-        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
-            return False, "❌ Invalid format. Unit: s/m/h/d/y", "p_premium"
-        exp = await client.prem.add_premium(uid, val, unit)
-        return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
-
-    if action == "prem_rm":
-        ids = [_try_int(t) for t in text.split()]
-        ids = [i for i in ids if i]
-        if not ids:
-            return False, "❌ Send user ID(s).", "p_premium"
-        removed = 0
-        for uid in ids:
-            if await client.prem.is_premium_user(uid):
-                await client.prem.remove_premium(uid)
-                removed += 1
-        return True, f"✅ Removed premium for {removed} user(s).", "p_premium"
-
-    if action == "prem_url":
-        if not text.startswith(("http://", "https://", "tg://")):
-            return False, "❌ Must start http(s):// or tg://", "p_premium"
-        await client.db.set_premium_url(text)
-        return True, "✅ Buy URL updated.", "p_premium"
-
-    if action == "pic_edit":
-        key = extra.get("key")
-        if not getattr(message, "photo", None):
-            return False, "❌ Send a photo.", f"p_pic_detail_{key}"
-        saved = await _upload_to_imgbb(client, message)
-        if not saved:
-            return False, "❌ Failed to save photo.", f"p_pic_detail_{key}"
-        client.photo_cache.pop(saved, None)
-        await client.db.set_media_custom(key, saved)
-        return True, f"✅ Photo updated for <code>{key}</code>.", f"p_pic_detail_{key}"
-
-    if action == "txt_edit":
-        short_name = extra.get("short_name", "start")
-        key = _TEXT_SHORT_TO_KEY.get(short_name, short_name)
-        if not text:
-            return False, "❌ Text cannot be empty.", f"p_txt_detail_{short_name}"
-        await client.db.set_text_custom(key, text)
-        return True, f"✅ Text updated for <code>{key}</code>.", f"p_txt_detail_{short_name}"
-
-    if action == "fs_admin_add":
-        uid = _try_int(text)
-        if uid is None or len(str(abs(uid))) < 6:
-            return False, "❌ Invalid user ID.", "fs_admin"
-        await global_add_admin(uid)
-        return True, f"✅ Global admin <code>{uid}</code> added.", "fs_admin"
-
-    if action == "fs_ban_add":
-        ids = text.split()
-        if not ids:
-            return False, "❌ No IDs given.", "fs_ban"
-        added, skipped = 0, 0
-        for tok in ids:
-            uid = _try_int(tok)
-            if uid is None or len(str(abs(uid))) < 6:
-                skipped += 1
-                continue
-            # M6 FIX: skip owner, admins-on-any-bot, and premium-on-any-bot
-            if await _is_privileged_anywhere(uid):
-                skipped += 1
-                continue
-            await global_add_ban(uid)
-            added += 1
-        return True, f"✅ Globally banned {added}, skipped {skipped}.", "fs_ban"
-
-    if action == "fs_ban_rm":
-        if text.lower() == "all":
-            for uid in await global_list_bans():
-                await global_del_ban(uid)
-            return True, "✅ Global ban list cleared.", "fs_ban"
-        ids = [_try_int(t) for t in text.split()]
-        ids = [i for i in ids if i]
-        if not ids:
-            return False, "❌ Send <code>all</code> or user IDs.", "fs_ban"
-        removed = 0
-        for uid in ids:
-            await global_del_ban(uid)
-            removed += 1
-        return True, f"✅ Globally unbanned {removed}.", "fs_ban"
-
-    if action == "fs_prem_add":
-        parts = text.split()
-        if len(parts) != 3:
-            return False, "❌ Format: <code>user_id value unit</code>", "fs_prem"
-        uid = _try_int(parts[0])
-        val = _try_int(parts[1])
-        unit = parts[2].lower()
-        if uid is None or val is None or unit not in ("s", "m", "h", "d", "y"):
-            return False, "❌ Invalid format. Unit: s/m/h/d/y", "fs_prem"
-        results = await global_add_premium(uid, val, unit)
-        bots = ", ".join(f"{b}" for b, _ in results)
-        return True, f"✅ <code>{uid}</code> premium globally on: {bots}.", "fs_prem"
-
-    if action == "fs_prem_rm":
-        ids = [_try_int(t) for t in text.split()]
-        ids = [i for i in ids if i]
-        if not ids:
-            return False, "❌ Send user IDs.", "fs_prem"
-        removed = 0
-        for uid in ids:
-            await global_remove_premium(uid)
-            removed += 1
-        return True, f"✅ Globally removed premium for {removed} user(s).", "fs_prem"
-
-    return False, "⚠️ Unknown action.", "settings"
+async def _render_panel_by_key(client, key):
+    fn = _PANELS.get(key)
+    if fn:
+        return await fn(client)
+    for prefix, fn in _PANEL_PREFIXES.items():
+        if key.startswith(prefix):
+            return await fn(client, key[len(prefix):])
+    return await build_main_panel(client)
