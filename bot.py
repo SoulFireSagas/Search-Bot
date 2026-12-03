@@ -115,7 +115,9 @@ class Bot(Client):
     #  LIFECYCLE
     # ═════════════════════════════════════════════════════════════════
     async def start(self):
+        self.loop = asyncio.get_running_loop()
         await super().start()
+        self.loop = asyncio.get_running_loop()
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
 
