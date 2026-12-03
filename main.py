@@ -6,9 +6,7 @@ from aiohttp import web
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from pyrogram.errors import FloodWait
 
-from config import (
-    BOTS, PORT, PING_URL, REQUIRED_SETTINGS, LOGGER,
-)
+from config import BOTS, PORT, REQUIRED_SETTINGS, LOGGER#, PING_URL
 from bot import Bot
 from database.mongo import get_client, close_client
 from web.route import routes
@@ -72,23 +70,23 @@ async def _autodel_worker(bots: list[Bot], stop_event: asyncio.Event):
                 _log.warning(f"[{b.bot_id}] autodel tick error: {e}")
 
 
-async def _ping_worker(stop_event: asyncio.Event):
-    """M4: keeps free hosts awake by pinging PING_URL every 4 minutes."""
-    if not PING_URL:
-        return
-    async with aiohttp.ClientSession() as session:
-        while not stop_event.is_set():
-            try:
-                async with session.get(
-                    PING_URL, timeout=aiohttp.ClientTimeout(total=15)
-                ) as resp:
-                    _log.info(f"ping {PING_URL} -> {resp.status}")
-            except Exception as e:
-                _log.warning(f"ping error: {e}")
-            try:
-                await asyncio.wait_for(stop_event.wait(), timeout=240)
-            except asyncio.TimeoutError:
-                pass
+#async def _ping_worker(stop_event: asyncio.Event):
+#    """M4: keeps free hosts awake by pinging PING_URL every 4 minutes."""
+#    if not PING_URL:
+#        return
+#    async with aiohttp.ClientSession() as session:
+#        while not stop_event.is_set():
+#            try:
+#                async with session.get(
+#                    PING_URL, timeout=aiohttp.ClientTimeout(total=15)
+#                ) as resp:
+#                    _log.info(f"ping {PING_URL} -> {resp.status}")
+#            except Exception as e:
+#                _log.warning(f"ping error: {e}")
+#            try:
+#                await asyncio.wait_for(stop_event.wait(), timeout=240)
+#            except asyncio.TimeoutError:
+#                pass
 
 
 async def _premium_cleanup_worker(bots: list[Bot], stop_event: asyncio.Event):
@@ -183,7 +181,7 @@ async def main():
     tasks = [
         asyncio.create_task(_autodel_worker(started_bots, stop_event)),
         asyncio.create_task(_premium_cleanup_worker(started_bots, stop_event)),
-        asyncio.create_task(_ping_worker(stop_event)),
+        #asyncio.create_task(_ping_worker(stop_event)),
     ]
 
     try:
