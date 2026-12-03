@@ -11,23 +11,22 @@ from helper_func import admin, parse_duration, get_exp_time, flood_wait
 
 def _active_bots(client: Bot) -> list[Bot]:
     """
-    Collects all live Bot instances registered in Pyrogram's storage/clients,
-    falling back to [client] if running standalone.
+    H3 FIX: use the live bots registry populated by main.py instead of
+    Client.clients (which is not part of the public pyrofork API).
+    Falls back to [client] if the registry is empty (e.g. standalone run).
     """
+    registry = getattr(Bot, "_ALL_BOTS", None) or []
+    if not registry:
+        return [client]
     found: list[Bot] = []
-    seen_ids = set()
-
-    # Pyrogram v2 stores active Client instances on Client.storage / internal registry if available
-    clients_map = getattr(Client, "clients", None)
-    if isinstance(clients_map, dict):
-        for c in clients_map.values():
-            if isinstance(c, Bot) and getattr(c, "bot_id", None) not in seen_ids:
-                seen_ids.add(c.bot_id)
-                found.append(c)
-
-    if getattr(client, "bot_id", None) not in seen_ids:
+    seen = set()
+    for b in registry:
+        bid = getattr(b, "bot_id", None)
+        if bid and bid not in seen:
+            seen.add(bid)
+            found.append(b)
+    if getattr(client, "bot_id", None) not in seen:
         found.insert(0, client)
-
     return found
 
 
@@ -101,6 +100,11 @@ async def _run_fleet_broadcast(
     auto_delete_sec: int = 0,
 ):
     bots = _active_bots(client)
+    if not bots:
+        return await message.reply_text(
+            "<b>❌ No active bots found.</b>", quote=True,
+        )
+
     status = await message.reply_text(
         f"<b>🌐 Fleet Broadcast Started</b>\n"
         f"Active bots: <code>{len(bots)}</code>",
