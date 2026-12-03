@@ -95,8 +95,6 @@ def _bot_cfg(n: int) -> dict:
 
 # ═══════════════════════════════════════════════════════════════════════
 #  BOTS  — bot1 … botN, read from TG_BOT_TOKEN_N / CHANNEL_ID_N.
-#  A slot with neither a token nor a channel id is ignored; a slot with
-#  only one of the two is kept so main.py can warn about it.
 # ═══════════════════════════════════════════════════════════════════════
 MAX_BOTS = _int("MAX_BOTS", 10)
 BOTS = [
@@ -107,7 +105,6 @@ BOTS = [
 
 # ═══════════════════════════════════════════════════════════════════════
 #  SHARED CONFIG  (same for all bots — do not suffix)
-#  No secrets are stored here. Set everything through environment variables.
 # ═══════════════════════════════════════════════════════════════════════
 APP_ID        = _int("APP_ID")
 API_HASH      = os.environ.get("API_HASH", "").strip()
@@ -118,15 +115,16 @@ OWNER_ID      = _int("OWNER_ID")
 ADMIN_CHANNEL = _int("ADMIN_CHANNEL")
 
 PORT          = os.environ.get("PORT", "5000")
+PING_URL      = os.environ.get("PING_URL", "").strip()   # M4: keep-alive target
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
 DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
 
 BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/AdultsArcBot")
 TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 20)
 
-# Fallback shortener / verification token timings (used when per-bot values are not set)
-SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 660)   # seconds a token stays valid
-MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 60)   # earliest a token may be redeemed
+# M3: defaults now match the documented values (1800 s / 15 s)
+SHORT_TOKEN_TTL   = _int("SHORT_TOKEN_TTL", 1800)   # seconds a token stays valid
+MIN_TOKEN_SECONDS = _int("MIN_TOKEN_SECONDS", 15)   # earliest a token may be redeemed
 
 # main.py refuses to start while any of these is empty
 REQUIRED_SETTINGS = {
@@ -148,7 +146,7 @@ logging.basicConfig(
 )
 logging.getLogger("pyrogram").setLevel(logging.WARNING)
 logging.getLogger("apscheduler").setLevel(logging.WARNING)
-logging.getLogger("aiohttp.access").setLevel(logging.WARNING)  # keeps UptimeRobot pings out of the logs
+logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
 
 
 def LOGGER(name: str) -> logging.Logger:
