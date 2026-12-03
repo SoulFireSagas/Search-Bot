@@ -13,7 +13,3 @@ aiohttp
 python-dotenv
 # --- Misc ------------------- #
 pytz
-requests
-bs4
-shortzy
-aiofiles
