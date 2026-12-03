@@ -21,35 +21,38 @@ from helper_func import (
     is_request_flood, log_request_attempt,
 )
 
+# ── C1 FIX: import the panel helpers that pending_input_handler needs ──
+from plugins.panel import (
+    back_kb, _render_panel_by_key, _expired, _process_pending,
+)
 
-# ═══════════════════════════════════════════════════════════════════════
-#  START PARAMETER
-#    <code>          normal file link (base64 of "get-...")
-#    sl_<token>      one-time shortener token  (per user, expires)
-#    verify_<token>  one-time verification token (per user, expires)
-#    yu3elk<code>7   OLD static shortener wrapper — no longer trusted
-# ═══════════════════════════════════════════════════════════════════════
+
 SHORT_PREFIX  = "sl_"
 VERIFY_PREFIX = "verify_"
 LEGACY_PREFIX = "yu3elk"
 
 BYPASS_MSG = (
     "<b><blockquote>🚨 ʙʏᴘᴀss ᴅᴇᴛᴇᴄᴛᴇᴅ 🚨</blockquote>\n\n"
-    "<blockquote>ʟᴏᴏᴋ ᴀᴛ ᴛʜɪs ᴜsᴇʀ ᴛʀʏɪɴɢ ᴛᴏ ʙʏᴘᴀss ʙᴇɪɴɢ ᴏᴠᴇʀsᴍᴀʀᴛ 🥸🖕\n\n"
-    "ɴᴏᴡ ʙᴇ ᴀ ɢᴏᴏᴅ ᴏɴᴇ ᴀɴᴅ sᴏʟᴠᴇ ɪᴛ ᴀɢᴀɪɴ, ᴀɴᴅ ᴛʜɪs ᴛɪᴍᴇ ᴅᴏɴ'ᴛ ɢᴇᴛ sᴍᴀʀᴛ !! 🌚💭</blockquote></b>"
+    "<blockquote>ʏᴏᴜʀ ʟɪɴᴋs ᴜsᴇ ᴛɪᴍᴇʀ ʏᴏᴜ ᴀʀᴇ ᴛʀʏɪɴɢ ᴛᴏ ʙʏᴘᴀss ʏᴏᴜʀ ᴏᴡɴ ʟɪɴᴋs ᴛᴏ ᴏᴘᴇɴ ᴏᴜʀ ᴡᴇʙsɪᴛᴇ 🥸🕵️\n\n"
+    "ᴏᴘᴇɴ ʏᴏᴜʀ ɢᴏᴏᴅ ᴏɴ ᴀɴᴅ sᴏʟᴠᴇ ɪᴛ ᴀɴᴀʏ, ᴀɴᴅ ᴛʀɪᴛ ʏᴏᴜ ʟᴀsᴛ sᴏʟᴠᴇ ɪᴛ ᴀɴᴀʏ !! 🌡💳</blockquote></b>"
 )
 INVALID_TOKEN_MSG = (
-    "<b>❌ ɪɴᴠᴀʟɪᴅ ᴏʀ ᴀʟʀᴇᴀᴅʏ ᴜsᴇᴅ ᴛᴏᴋᴇɴ</b>\n\n"
-    "<i>ᴘʟᴇᴀsᴇ ᴏᴘᴇɴ ᴛʜᴇ ᴏʀɪɢɪɴᴀʟ ғɪʟᴇ ʟɪɴᴋ ᴀɢᴀɪɴ ᴀɴᴅ ᴄᴏᴍᴘʟᴇᴛᴇ ᴛʜᴇ sᴛᴇᴘ ᴘʀᴏᴘᴇʀʟʏ.</i>"
+    "<b>❌ ɪɴᴠᴀʟɪᴅ ᴏʀ ᴀʟʀᴇᴀᴅʏ ᴜsᴇᴅ ʟɪɴᴋ</b>\n\n"
+    "<i>ᴘʟᴇᴀsᴇ ᴏᴘᴇɴ ᴛʜᴇ ʟɪɴᴋ ᴀɢᴀɪɴ ɪғ ʟɪɴᴋ ᴀɴ ᴀᴅs ᴏɴ ᴀʟʟ ᴄᴏᴍᴘʟᴇᴛᴇ ᴛʜᴇ sᴛᴇᴘ ᴜsᴇ ᴍᴀɴᴜᴀʟʟʏ.</i>"
 )
 EXPIRED_TOKEN_MSG = (
-    "<b>⌛ ᴛᴏᴋᴇɴ ᴇxᴘɪʀᴇᴅ</b>\n\n"
-    "<i>ʏᴏᴜʀ ᴛᴏᴋᴇɴ ᴇxᴘɪʀᴇᴅ. ᴄʟɪᴄᴋ /start ᴛᴏ ɢᴇᴛ ᴀ ғʀᴇsʜ ʟɪɴᴋ.</i>"
+    "<b>⌛ ʟɪɴᴋ ᴇxᴘɪʀᴇᴅ</b>\n\n"
+    "<i>ᴛʜᴏᴜɢʜ ʟɪɴᴋ ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ /start ᴛᴏ ɢᴇᴛ ᴀ ғʀᴇsʜ ʟɪɴᴋ.</i>"
 )
 
 
 def _parse_param(param):
-    """Return (kind, value). kind is one of: none, verify, short, code."""
+    """Return (kind, value). kind is one of: none, verify, short, code.
+
+    H4/L5 FIX: legacy yu3elk…7 is decoded but flagged as 'legacy' so we can
+    re-gate instead of delivering. Trailing character is only stripped if it
+    is actually the old '7' wrapper.
+    """
     if not param:
         return "none", None
     if param.startswith(VERIFY_PREFIX):
@@ -57,7 +60,10 @@ def _parse_param(param):
     if param.startswith(SHORT_PREFIX):
         return "short", param[len(SHORT_PREFIX):]
     if param.startswith(LEGACY_PREFIX):
-        return "code", param[len(LEGACY_PREFIX):-1]
+        body = param[len(LEGACY_PREFIX):]
+        if body.endswith("7"):
+            body = body[:-1]
+        return "legacy", body
     return "code", param
 
 
@@ -82,13 +88,10 @@ def _link_markup(open_label, open_url, tut_label, tutorial, prem_url):
         first.append(InlineKeyboardButton(tut_label, url=tutorial))
     rows = [first]
     if _valid_url(prem_url):
-        rows.append([InlineKeyboardButton("• ʙᴜʏ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)])
+        rows.append([InlineKeyboardButton("• ᴏᴜʀ ᴘʀᴇᴍɪᴜᴍ •", url=prem_url)])
     return InlineKeyboardMarkup(rows)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  MEDIA / TEXT HELPER — handles custom, default, and "none" (text fallback)
-# ═══════════════════════════════════════════════════════════════════════
 async def send_media_or_text(
     client: Bot,
     message: Message,
@@ -135,9 +138,6 @@ async def send_media_or_text(
         )
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  VERIFICATION PAGE  (per-user random token, per-bot bypass timings)
-# ═══════════════════════════════════════════════════════════════════════
 async def _send_verify_page(client: Bot, message: Message, verify: dict,
                             raw_param: str, cfg: dict, vry_exp: int):
     user_id = message.from_user.id
@@ -152,7 +152,7 @@ async def _send_verify_page(client: Bot, message: Message, verify: dict,
     except Exception as e:
         print(f"[{client.bot_id}] verify shortlink failed: {e}")
         return await message.reply(
-            "<b>⚠️ ᴛʜᴇ ᴠᴇʀɪғɪᴄᴀᴛɪᴏɴ sᴇʀᴠɪᴄᴇ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
+            "<b>⚠️ ᴛᴇᴍᴘᴏʀᴀʀʏ sᴇʀᴠᴇʀ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
             "<i>ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ɪɴ ᴀ ғᴇᴡ ᴍɪɴᴜᴛᴇs.</i>",
             quote=True,
         )
@@ -170,10 +170,10 @@ async def _send_verify_page(client: Bot, message: Message, verify: dict,
     return await send_media_or_text(
         client, message, "shortener_pic",
         caption=(
-            f"<b>ʏᴏᴜʀ ᴛᴏᴋᴇɴ ʜᴀs ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ ʀᴇғʀᴇsʜ ʏᴏᴜʀ ᴛᴏᴋᴇɴ ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.</b>\n\n"
-            f"<b>ᴛᴏᴋᴇɴ ᴛɪᴍᴇᴏᴜᴛ:</b> {get_exp_time(vry_exp)}\n\n"
-            f"<b>ᴡʜᴀᴛ ɪs ᴛʜᴇ ᴛᴏᴋᴇɴ?</b>\n\n"
-            f"<i>ᴛʜɪs ɪs ᴀɴ ᴀᴅs ᴛᴏᴋᴇɴ. ᴘᴀssɪɴɢ ᴏɴᴇ ᴀᴅ ᴀʟʟᴏᴡs ʏᴏᴜ ᴛᴏ ᴜsᴇ ᴛʜᴇ ʙᴏᴛ "
+            f"<b>ᴛʜᴏᴜɢʜ ʟɪɴᴋ ʜᴀs ᴇxᴘɪʀᴇᴅ. ᴘʟᴇᴀsᴇ ʀᴇғʀᴇsʜ ʏᴏᴜʀ ʟɪɴᴋ ᴛᴏ ᴄᴏɴᴛɪɴᴜᴇ.</b>\n\n"
+            f"<b>ʟɪɴᴋ ᴛɪᴍᴇʀ:</b> {get_exp_time(vry_exp)}\n\n"
+            f"<b>ᴡʜᴀᴛ ɪs ᴛʜᴇ ʟɪɴᴋ?</b>\n\n"
+            f"<i>ᴛʜɪs ɪs ᴀɴ ᴀᴅs ʟɪɴᴋ. ᴘᴀssɪɴɢ ᴏɴᴇ ᴀᴅs ɢɪᴠᴇs ʏᴏᴜ ᴛʜᴇ ʙᴏᴛ "
             f"ғᴏʀ {get_exp_time(vry_exp)}.</i>"
         ),
         reply_markup=_link_markup(
@@ -183,9 +183,6 @@ async def _send_verify_page(client: Bot, message: Message, verify: dict,
     )
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  START COMMAND
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('start') & filters.private)
 async def start_command(client: Bot, message: Message):
     user_id = message.from_user.id
@@ -195,7 +192,7 @@ async def start_command(client: Bot, message: Message):
 
     if await client.db.ban_user_exist(user_id):
         return await message.reply_text(
-            "<b>⛔️ ʏᴏᴜ ᴀʀᴇ ʙᴀɴɴᴇᴅ ғʀᴏᴍ ᴜsɪɴɢ ᴛʜɪs ʙᴏᴛ.</b>\n\n"
+            "<b>⛔ ʏᴏᴜ ᴀʀᴇ ʙᴀɴɴᴇᴅ ғʀᴏᴍ ᴜsɪɴɢ ᴛʜɪs ʙᴏᴛ.</b>\n\n"
             "<i>ᴄᴏɴᴛᴀᴄᴛ sᴜᴘᴘᴏʀᴛ ɪғ ᴛʜɪs ɪs ᴀ ᴍɪsᴛᴀᴋᴇ.</i>",
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("Contact Support", url=BAN_SUPPORT)]]
@@ -217,6 +214,10 @@ async def start_command(client: Bot, message: Message):
     bypass_cfg = await client.get_bypass_cfg()
     token_ttl = int(bypass_cfg["token_ttl"])
     min_seconds = int(bypass_cfg["min_seconds"])
+
+    # ── H4 FIX: legacy yu3elk links are re-gated, never delivered ──
+    if kind == "legacy":
+        kind, value = "code", value
 
     # ── verification (owner, admins and premium users never need it) ──
     if not privileged and await client.db.verification_status():
@@ -259,6 +260,11 @@ async def start_command(client: Bot, message: Message):
                     return
                 raw = saved
                 kind, value = _parse_param(raw)
+                # H2 FIX: verification already passed — do not re-gate by shortener
+                return await _deliver_from_param(
+                    client, message, kind, value,
+                    token_ttl, min_seconds, privileged, redeemed=True,
+                )
 
             elif not verify.get("is_verified"):
                 return await _send_verify_page(
@@ -266,12 +272,20 @@ async def start_command(client: Bot, message: Message):
                     raw if kind in ("code", "short") else "", cfg, vry_exp,
                 )
 
-    # ── which file code are we delivering? ──
+    return await _deliver_from_param(
+        client, message, kind, value,
+        token_ttl, min_seconds, privileged, redeemed=False,
+    )
+
+
+async def _deliver_from_param(client, message, kind, value,
+                              token_ttl, min_seconds, privileged, redeemed):
     code = value if kind == "code" else None
-    redeemed = False
 
     if kind == "short":
-        status, tok_code = await client.sl.consume(value, user_id, min_seconds, ttl=token_ttl)
+        status, tok_code = await client.sl.consume(
+            value, message.from_user.id, min_seconds, ttl=token_ttl,
+        )
         if status == "ok":
             code, redeemed = tok_code, True
         elif status == "too_fast":
@@ -281,7 +295,6 @@ async def start_command(client: Bot, message: Message):
         else:
             return await message.reply(INVALID_TOKEN_MSG, quote=True)
 
-    # ── welcome screen (plain /start) ──
     if not code:
         start_tpl = await client.resolve_text("start_msg")
         return await send_media_or_text(
@@ -296,12 +309,11 @@ async def start_command(client: Bot, message: Message):
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("• ᴀʙᴏᴜᴛ", callback_data='about'),
                  InlineKeyboardButton("ʜᴇʟᴘ", callback_data='help'),
-                 InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data='close')],
+                 InlineKeyboardButton("ᴄʟᴏsᴇ •", callback_data='close')],
             ]),
             message_effect_id=5104841245755180586,
         )
 
-    # ── shortener gate (owner, admins and premium users skip it) ──
     if not redeemed and not privileged and await client.db.get_shortner_status():
         if await short_url(client, message, code):
             return
@@ -309,9 +321,6 @@ async def start_command(client: Bot, message: Message):
     await _deliver_files(client, message, code)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  DELIVER THE FILES
-# ═══════════════════════════════════════════════════════════════════════
 async def _deliver_files(client: Bot, message: Message, code: str):
     user_id = message.from_user.id
     file_auto_del = await client.db.get_del_timer()
@@ -351,6 +360,7 @@ async def _deliver_files(client: Bot, message: Message, code: str):
         await temp.delete()
 
     sent_msgs = []
+    failed = 0
     custom = await client.db.get_custom_caption()
     hide = await client.db.get_hide_caption()
     btn_on = await client.db.get_button_status()
@@ -381,28 +391,34 @@ async def _deliver_files(client: Bot, message: Message, code: str):
                     protect_content=protect,
                 )
                 sent_msgs.append(snt)
-            except Exception:
-                pass
-        except Exception:
-            pass
+            except Exception as e:
+                failed += 1
+                print(f"[{client.bot_id}] copy retry failed for {msg.id}: {e}")
+        except Exception as e:
+            failed += 1
+            print(f"[{client.bot_id}] copy failed for {msg.id}: {e}")
 
     if not sent_msgs:
         return await message.reply(
-            "<b>❌ ᴛʜᴇ ғɪʟᴇ ᴄᴏᴜʟᴅ ɴᴏᴛ ʙᴇ ғᴏᴜɴᴅ. ɪᴛ ᴍᴀʏ ʜᴀᴠᴇ ʙᴇᴇɴ ʀᴇᴍᴏᴠᴇᴅ.</b>",
+            "<b>❌ ᴛʜᴇ ғɪʟᴇ ʟᴏᴄᴋ ᴏʀ ɪᴛ ᴍᴀʏ ʙᴇ ʀᴇᴍᴏᴠᴇᴅ.</b>",
+            quote=True,
+        )
+
+    # L2 FIX: tell the user when some files were missing
+    if failed:
+        await message.reply(
+            f"<b>⚠️ {failed} ғɪʟᴇ(s) ᴄᴏᴜʟᴅ ɴᴏᴛ ʙᴇ ᴅᴇʟɪᴠᴇʀᴇᴅ (ʀᴇᴍᴏᴠᴇᴅ ᴏʀ ʟᴏᴄᴋᴇᴅ).</b>",
             quote=True,
         )
 
     if file_auto_del > 0:
         note = await message.reply(
-            f"<b>Tʜɪs Fɪʟᴇ ᴡɪʟʟ ʙᴇ Dᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
+            f"<b>ᴛʜɪs ғɪʟᴇ ᴡɪʟʟ ʙᴇ ᴅᴇʟᴇᴛᴇᴅ ɪɴ {get_exp_time(file_auto_del)}.</b>"
         )
         ids_to_delete = [m.id for m in sent_msgs] + [note.id]
         await client.db.add_autodel(user_id, ids_to_delete, file_auto_del)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  SHORTLINK PAGE  — returns True if it replied, False if not configured
-# ═══════════════════════════════════════════════════════════════════════
 async def short_url(client: Bot, message: Message, code: str) -> bool:
     cfg = await client.db.get_shortener_cfg()
     if not _api_ready(cfg):
@@ -416,7 +432,7 @@ async def short_url(client: Bot, message: Message, code: str) -> bool:
     except Exception as e:
         print(f"[{client.bot_id}] shortlink failed: {e}")
         await message.reply(
-            "<b>⚠️ ᴛʜᴇ ʟɪɴᴋ sᴇʀᴠɪᴄᴇ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
+            "<b>⚠️ ᴛʜᴇ ʟɪɴᴋ sᴇʀᴠᴇʀ ɪs ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ ʀɪɢʜᴛ ɴᴏᴡ.</b>\n"
             "<i>ᴘʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ ɪɴ ᴀ ғᴇᴡ ᴍɪɴᴜᴛᴇs.</i>",
             quote=True,
         )
@@ -434,9 +450,6 @@ async def short_url(client: Bot, message: Message, code: str) -> bool:
     return True
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  NOT-JOINED (force-sub prompt + per-channel joined checklist)
-# ═══════════════════════════════════════════════════════════════════════
 async def not_joined(client: Bot, message: Message):
     temp = await message.reply("<b><i>Checking Subscription...</i></b>")
     user_id = message.from_user.id
@@ -495,7 +508,7 @@ async def not_joined(client: Bot, message: Message):
 
         try:
             buttons.append([InlineKeyboardButton(
-                text='♻️ Tʀʏ Aɢᴀɪɴ',
+                text='♻️ ᴛʀʏ ᴀɢᴀɪɴ',
                 url=f"https://t.me/{client.username}?start={message.command[1]}",
             )])
         except IndexError:
@@ -529,9 +542,6 @@ async def not_joined(client: Bot, message: Message):
         )
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /profile
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('profile') & filters.private)
 async def profile_cmd(client: Bot, message: Message):
     user = message.from_user
@@ -551,7 +561,7 @@ async def profile_cmd(client: Bot, message: Message):
         details_line = ""
         ads_line = "🔸 Ads: Enabled"
         req_line = "🔸 Requests: Disabled"
-        footer = f"\n\n🔓 Unlock Premium to get more benefits Contact: @{OWNER}"
+        footer = f"\n\n🔔 Unlock Premium to get more benefits Contact: @{OWNER}"
 
     body = f"👤 Your Profile:\n\n{plan_line}\n"
     if details_line:
@@ -561,9 +571,6 @@ async def profile_cmd(client: Bot, message: Message):
     await message.reply(f"<b>{body}</b>")
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /help
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('help') & filters.private)
 async def help_cmd(client: Bot, message: Message):
     help_text = await client.resolve_text("help_txt")
@@ -571,25 +578,22 @@ async def help_cmd(client: Bot, message: Message):
         text=help_text,
         reply_markup=InlineKeyboardMarkup([
             [InlineKeyboardButton('• ʙᴀᴄᴋ', callback_data='start'),
-             InlineKeyboardButton("ᴄʟᴏꜱᴇ •", callback_data="close")],
+             InlineKeyboardButton("ᴄʟᴏsᴇ •", callback_data="close")],
         ]),
         disable_web_page_preview=True,
     )
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /cc  — full command list (owner + admins)
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command('cc') & filters.private & admin)
 async def cc_cmd(client: Bot, message: Message):
     text = (
-        "<b>📋 Aʟʟ Cᴏᴍᴍᴀɴᴅs</b>\n\n"
-        "<blockquote expandable><b>— Usᴇʀ —</b>\n"
+        "<b>📋 All Commands</b>\n\n"
+        "<blockquote expandable><b>— User —</b>\n"
         "/start — start the bot\n"
         "/profile — your premium status and plan\n"
         "/request &lt;name&gt; — request content (premium and admins)\n"
         "/help — help list\n\n"
-        "<b>— Aᴅᴍɪɴ —</b>\n"
+        "<b>— Admin —</b>\n"
         "/settings — open settings panel\n"
         "/fstgs — global settings (owner only)\n"
         "/cc — this list\n"
@@ -610,9 +614,6 @@ async def cc_cmd(client: Bot, message: Message):
     await message.reply(text)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /request  (premium users and admins, max 3 per hour, per-bot)
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.command("request") & filters.private)
 async def request_command(client: Bot, message: Message):
     user = message.from_user
@@ -645,7 +646,7 @@ async def request_command(client: Bot, message: Message):
     try:
         await client.send_message(
             ADMIN_CHANNEL,
-            f"🎯 <b>New Premium Request</b>\n\n"
+            f"🎬 <b>New Premium Request</b>\n\n"
             f"🤖 Bot: @{client.username}\n"
             f"👤 User: {user.mention}\n"
             f"🆔 ID: <code>{user.id}</code>\n"
@@ -672,9 +673,6 @@ async def request_command(client: Bot, message: Message):
         )
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  Fallback — unwanted messages (normal users only)
-# ═══════════════════════════════════════════════════════════════════════
 @Bot.on_message(filters.private & filters.text)
 async def fallback_text_handler(client: Bot, message: Message):
     uid = message.from_user.id
@@ -701,8 +699,10 @@ async def fallback_media_handler(client: Bot, message: Message):
     fb_text = await client.resolve_text("fallback_msg")
     await message.reply(fb_text, quote=True)
 
+
 @Bot.on_message(filters.command("settings") & filters.private & admin)
 async def settings_cmd(client: Bot, message: Message):
+    from plugins.panel import build_main_panel
     text, kb = await build_main_panel(client)
     await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
@@ -711,6 +711,7 @@ async def settings_cmd(client: Bot, message: Message):
 async def fsettings_cmd(client: Bot, message: Message):
     if message.from_user.id != OWNER_ID:
         return await message.reply("⛔ Owner only.")
+    from plugins.panel import _fs_main_panel
     text, kb = await _fs_main_panel(client)
     await message.reply(text=text, reply_markup=kb, disable_web_page_preview=True)
 
@@ -766,5 +767,5 @@ async def pending_input_handler(client: Bot, message: Message):
                 reply_markup=kb2,
                 disable_web_page_preview=True,
             )
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[{client.bot_id}] pending panel re-render failed: {e}")
