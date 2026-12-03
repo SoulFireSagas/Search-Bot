@@ -2,6 +2,7 @@
 import asyncio
 import time
 import os
+import tempfile
 from datetime import datetime
 import aiohttp
 from pyrogram import Client, filters
@@ -74,11 +75,23 @@ def back_kb(target, label="« ʙᴀᴄᴋ"):
 
 
 async def safe_edit(query, text, markup=None, disable_preview=True):
+    """Edit a message as text, falling back to caption for photo messages."""
     try:
         await query.message.edit_text(
             text=text, reply_markup=markup, disable_web_page_preview=disable_preview
         )
+        return
     except MessageNotModified:
+        return
+    except Exception:
+        pass
+    try:
+        await query.message.edit_caption(
+            caption=text, reply_markup=markup
+        )
+    except MessageNotModified:
+        pass
+    except Exception:
         pass
 
 
@@ -159,7 +172,7 @@ async def _render_panel_by_key(client, key):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN /settings PANEL  (3 buttons per row, short labels, Photo & Text)
+#  MAIN /settings PANEL
 # ═══════════════════════════════════════════════════════════════════════
 async def build_main_panel(client):
     protect_on = await client.db.get_protect_content()
@@ -197,7 +210,7 @@ async def _admins_panel_text(client):
     text = (
         f"<b>👤 Aᴅᴍɪɴs ({len(admins)})</b> <code>({client.bot_id})</code>\n\n"
         f"<blockquote>{body}</blockquote>\n\n"
-        f"<i>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</i>"
+        f"<i>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fstgs ꜰᴏʀ ɢʟᴏʙᴀʟ.</i>"
     )
     kb = [
         [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_admin_add"),
@@ -389,7 +402,7 @@ async def _bans_panel(client):
     banned = await client.db.get_ban_users()
     text = (
         f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b> <code>({client.bot_id})</code>\n\n"
-        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>"
+        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fstgs ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>"
     )
     kb = [
         [InlineKeyboardButton("📄 Lɪsᴛ", callback_data="p_ban_list"),
@@ -428,30 +441,37 @@ async def _send_ban_list(client, chat_id: int, reply_to: int = None):
             reply_to_message_id=reply_to,
         )
 
-    fname = f"banlist_{int(time.time())}.txt"
-    with open(fname, "w", encoding="utf-8") as f:
-        f.write(f"Ban list — {len(banned)} users\nGenerated: {datetime.now().isoformat()}\n\n")
+    # M9 FIX: write the file into the system temp dir instead of CWD
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", suffix=".txt",
+        prefix=f"banlist_{client.bot_id}_", delete=False,
+    ) as f:
+        f.write(f"Ban list — {client.bot_id} — {len(banned)} users\n")
+        f.write(f"Generated: {datetime.now().isoformat()}\n\n")
         f.write("\n".join(lines))
-    await client.send_document(
-        chat_id, fname,
-        caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>",
-        reply_to_message_id=reply_to,
-    )
+        fname = f.name
     try:
-        os.remove(fname)
-    except Exception:
-        pass
+        await client.send_document(
+            chat_id, fname,
+            caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>",
+            reply_to_message_id=reply_to,
+        )
+    finally:
+        try:
+            os.remove(fname)
+        except Exception:
+            pass
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PREMIUM (per-bot — List / Add / Remove / Buy URL)
+#  PREMIUM (per-bot)
 # ═══════════════════════════════════════════════════════════════════════
 async def _premium_panel(client):
     count = await client.prem.count_premium_users()
     url = await client.db.get_premium_url()
     text = (
         f"<b>💎 Pʀᴇᴍɪᴜᴍ ({count})</b> <code>({client.bot_id})</code>\n\n"
-        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fsettings ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>\n\n"
+        f"<blockquote>Oɴʟʏ <b>{client.bot_id}</b>. Usᴇ /fstgs ꜰᴏʀ ɢʟᴏʙᴀʟ.</blockquote>\n\n"
         f"<b>🔗 Bᴜʏ URL:</b>\n<code>{url}</code>"
     )
     kb = [
@@ -555,7 +575,8 @@ async def _stats_panel(client):
     channels = await client.db.show_channels()
     fsub_stats = await client.db.get_fsub_stats()
     total_verify = await client.db.get_total_verify_count()
-    uptime = get_readable_time((datetime.now() - client.uptime).seconds)
+    # M2 FIX: total_seconds() so uptime doesn't wrap at 24h
+    uptime = get_readable_time(int((datetime.now() - client.uptime).total_seconds()))
 
     text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b> <code>({client.bot_id})</code>
 
@@ -571,7 +592,7 @@ async def _stats_panel(client):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  /fsettings  — GLOBAL PANEL (owner only)
+#  /fstgs  — GLOBAL PANEL (owner only)
 # ═══════════════════════════════════════════════════════════════════════
 async def _fs_main_panel(client):
     text = (
@@ -630,6 +651,20 @@ async def _fs_premium_panel(client):
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="fs_main")],
     ]
     return text, InlineKeyboardMarkup(kb)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  HELPERS for global-ban skip logic (M6)
+# ═══════════════════════════════════════════════════════════════════════
+async def _is_privileged_anywhere(user_id: int) -> bool:
+    """True if the user is the owner, an admin on ANY bot, or premium on ANY bot."""
+    if user_id == OWNER_ID:
+        return True
+    if user_id in (await global_list_admins()):
+        return True
+    if user_id in (await global_list_premium()):
+        return True
+    return False
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -802,6 +837,18 @@ async def _process_pending(client, message, entry):
         exp = await client.prem.add_premium(uid, val, unit)
         return True, f"✅ <code>{uid}</code> premium until <code>{exp}</code>.", "p_premium"
 
+    if action == "prem_rm":
+        ids = [_try_int(t) for t in text.split()]
+        ids = [i for i in ids if i]
+        if not ids:
+            return False, "❌ Send user ID(s).", "p_premium"
+        removed = 0
+        for uid in ids:
+            if await client.prem.is_premium_user(uid):
+                await client.prem.remove_premium(uid)
+                removed += 1
+        return True, f"✅ Removed premium for {removed} user(s).", "p_premium"
+
     if action == "prem_url":
         if not text.startswith(("http://", "https://", "tg://")):
             return False, "❌ Must start http(s):// or tg://", "p_premium"
@@ -841,7 +888,11 @@ async def _process_pending(client, message, entry):
         added, skipped = 0, 0
         for tok in ids:
             uid = _try_int(tok)
-            if uid is None or len(str(abs(uid))) < 6 or uid == OWNER_ID:
+            if uid is None or len(str(abs(uid))) < 6:
+                skipped += 1
+                continue
+            # M6 FIX: skip owner, admins-on-any-bot, and premium-on-any-bot
+            if await _is_privileged_anywhere(uid):
                 skipped += 1
                 continue
             await global_add_ban(uid)
@@ -888,4 +939,3 @@ async def _process_pending(client, message, entry):
         return True, f"✅ Globally removed premium for {removed} user(s).", "fs_prem"
 
     return False, "⚠️ Unknown action.", "settings"
-
