@@ -1,5 +1,6 @@
 # bot.py
 import asyncio
+import time
 import pyromod.listen
 import pytz
 from datetime import datetime
@@ -55,6 +56,7 @@ class Bot(Client):
         self.chat_data_cache  = {}
         self.photo_cache      = {}   # local path/url -> Telegram file_id
         self.waiters          = {}   # (chat_id, user_id) -> (future, filter)
+        self.fallback_log     = {}
 
         cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
         self._cfg = cfg
