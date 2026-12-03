@@ -331,7 +331,7 @@ class SS_BOTZ:
             return False
 
     async def reqChannel_exist(self, channel_id: int):
-        return int(channel_id) in await self.show_channels()
+        return await self.channel_exist(channel_id)
 
     # ═════════════════════════════════════════════════════════════════
     #  TIMERS  (auto-delete + fsub expiry)
