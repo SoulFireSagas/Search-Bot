@@ -115,7 +115,7 @@ OWNER_ID      = _int("OWNER_ID")
 ADMIN_CHANNEL = _int("ADMIN_CHANNEL")
 
 PORT          = os.environ.get("PORT", "5000")
-PING_URL      = os.environ.get("PING_URL", "").strip()   # M4: keep-alive target
+#PING_URL      = os.environ.get("PING_URL", "").strip()   # M4: keep-alive target
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
 DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
 
