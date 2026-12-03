@@ -673,31 +673,42 @@ async def request_command(client: Bot, message: Message):
         )
 
 
-@Bot.on_message(filters.private & filters.text, group=5)
-async def fallback_text_handler(client: Bot, message: Message):
-    uid = message.from_user.id
+# ═══════════════════════════════════════════════════════════════════════
+#  FALLBACK HANDLERS  (group=5; bot-safe; rate-limited)
+# ═══════════════════════════════════════════════════════════════════════
+async def _send_fallback(client, message):
+    u = message.from_user
+    if not u or u.is_bot or message.outgoing:          # never answer ourselves / other bots
+        return
+    uid = u.id
     if uid == OWNER_ID or await client.db.admin_exist(uid):
         return
     if (message.chat.id, uid) in client.pending:
         return
+    now = time.time()
+    if now - client.fallback_log.get(uid, 0) < 30:     # max 1 fallback / 30 s / user
+        return
+    client.fallback_log[uid] = now
+    client.LOGGER(__name__).info(
+        f"[{client.bot_id}] fallback -> uid={uid} date={message.date} "
+        f"text={(message.text or '')[:30]!r}")
+    await message.reply(await client.resolve_text("fallback_msg"), quote=True)
+
+
+@Bot.on_message(filters.private & filters.incoming & ~filters.bot & filters.text, group=5)
+async def fallback_text_handler(client, message):
     text = (message.text or "").strip()
     if text.startswith("/") and (text[1:].split() or [""])[0].split("@")[0].lower() in {
         "start", "help", "request", "profile"
     }:
         return
-    fb_text = await client.resolve_text("fallback_msg")
-    await message.reply(fb_text, quote=True)
+    await _send_fallback(client, message)
 
 
-@Bot.on_message(filters.private & ~filters.text & ~filters.service, group=5)
-async def fallback_media_handler(client: Bot, message: Message):
-    uid = message.from_user.id
-    if uid == OWNER_ID or await client.db.admin_exist(uid):
-        return
-    if (message.chat.id, uid) in client.pending:
-        return
-    fb_text = await client.resolve_text("fallback_msg")
-    await message.reply(fb_text, quote=True)
+@Bot.on_message(filters.private & filters.incoming & ~filters.bot
+                & ~filters.text & ~filters.service, group=5)
+async def fallback_media_handler(client, message):
+    await _send_fallback(client, message)
 
 
 @Bot.on_message(filters.command("settings") & filters.private & admin)
@@ -769,3 +780,4 @@ async def pending_input_handler(client: Bot, message: Message):
             )
         except Exception as e:
             print(f"[{client.bot_id}] pending panel re-render failed: {e}")
+
