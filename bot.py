@@ -54,6 +54,7 @@ class Bot(Client):
         self.request_log      = {}
         self.chat_data_cache  = {}
         self.photo_cache      = {}   # local path/url -> Telegram file_id
+        self.waiters          = {}   # (chat_id, user_id) -> (future, filter)
 
         cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
         self._cfg = cfg
