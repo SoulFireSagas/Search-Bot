@@ -5,13 +5,12 @@ import time
 from pyrogram import filters
 from pyrogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
-    ReplyKeyboardMarkup, ReplyKeyboardRemove,
 )
 from pyrogram.errors import FloodWait
 
 from bot import Bot
 from helper_func import encode, get_message_id, admin, flood_wait
-from plugins.waiter import wait_for, NOT_COMMAND
+from plugins.waiter import wait_for, NOT_COMMAND, DONE
 
 # a valid answer = a forwarded post, or plain text that is not a command (a link)
 _ANSWER = filters.forwarded | (filters.text & NOT_COMMAND)
@@ -25,6 +24,19 @@ _BAD_POST = (
 # ═══════════════════════════════════════════════════════════════════════
 #  SHARED HELPERS
 # ═══════════════════════════════════════════════════════════════════════
+def _done_kb() -> InlineKeyboardMarkup:
+    """The one 'Done' button used by /custom_batch and /gl (handled in cbb.py)."""
+    return InlineKeyboardMarkup([[InlineKeyboardButton("✅ Done", callback_data="batch_done")]])
+
+
+async def _close_prompt(prompt: Message):
+    """Remove the Done button once the flow is over."""
+    try:
+        await prompt.edit_reply_markup(None)
+    except Exception:
+        pass
+
+
 def _share_markup(link: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
         InlineKeyboardButton("🔁 Share URL", url=f"https://telegram.me/share/url?url={link}")
@@ -109,23 +121,24 @@ async def link_generator(client, message: Message):
 @Bot.on_message(filters.private & admin & filters.command("custom_batch"))
 async def custom_batch(client, message: Message):
     uid, cid = message.from_user.id, message.chat.id
-    await message.reply(
+    prompt = await message.reply(
         "Send all messages you want to include in this batch.\n\n"
-        "Press <b>STOP</b> when you're done.",
-        reply_markup=ReplyKeyboardMarkup([["STOP"]], resize_keyboard=True),
+        "Tap <b>Done</b> when you're finished.",
+        reply_markup=_done_kb(),
     )
 
     collected = []
     while True:
-        msg = await wait_for(client, cid, uid, NOT_COMMAND, timeout=60)
-        if msg is None or (msg.text and msg.text.strip().upper() == "STOP"):
+        msg = await wait_for(client, cid, uid, NOT_COMMAND, timeout=60, allow_done=True)
+        if msg is None or msg is DONE:
             break
         try:
             collected.append((await _copy_to_db(client, msg)).id)
         except Exception as e:
             await message.reply(f"❌ Failed to store a message:\n<code>{e}</code>")
 
-    await message.reply("✅ Batch collection complete.", reply_markup=ReplyKeyboardRemove())
+    await _close_prompt(prompt)
+    await message.reply("✅ Batch collection complete.")
     if not collected:
         return await message.reply("❌ No messages were added to batch.")
 
@@ -139,25 +152,25 @@ async def custom_batch(client, message: Message):
 @Bot.on_message(filters.private & admin & filters.command("gl"))
 async def gl_command(client, message: Message):
     uid, cid = message.from_user.id, message.chat.id
-    await message.reply(
+    prompt = await message.reply(
         "<b>📤 Sᴇɴᴅ Fɪʟᴇs Nᴏᴡ</b>\n\n"
         "Send one or more files. Each one gets its own link.\n"
-        "⏱ You have <b>60 seconds</b>.\n\nSend <code>/done</code> when finished.",
+        "⏱ You have <b>60 seconds</b>.\n\nTap <b>Done</b> when finished.",
         quote=True,
+        reply_markup=_done_kb(),
     )
 
     uploaded = failed = 0
     deadline = time.time() + 60
     while (remaining := deadline - time.time()) > 0:
-        msg = await wait_for(client, cid, uid, filters.incoming, timeout=remaining)
-        if msg is None:
-            break
-        if msg.text and msg.text.strip().lower() == "/done":
+        msg = await wait_for(client, cid, uid, filters.incoming,
+                             timeout=remaining, allow_done=True)
+        if msg is None or msg is DONE:
             break
         if msg.text and msg.text.startswith("/"):
             continue
         if msg.text and not msg.media:
-            await msg.reply("⚠️ Text ignored — send a file, or /done to finish.", quote=True)
+            await msg.reply("⚠️ Text ignored — send a file, or tap Done to finish.", quote=True)
             continue
         try:
             post = await _copy_to_db(client, msg)
@@ -167,6 +180,7 @@ async def gl_command(client, message: Message):
             failed += 1
             await msg.reply(f"❌ Failed: <code>{e}</code>", quote=True)
 
+    await _close_prompt(prompt)
     summary = "<b>✅ Dᴏɴᴇ</b>\n\n"
     if uploaded:
         summary += f"📤 Uploaded: <b>{uploaded}</b> file(s)\n"
