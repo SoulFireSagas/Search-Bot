@@ -28,6 +28,9 @@ def get_indian_time():
 
 
 class Bot(Client):
+    # H3: shared registry populated by main.py after all bots start
+    _ALL_BOTS = []
+
     def __init__(self, token: str, channel_id: int, bot_id: str):
         super().__init__(
             name=f"bot_{bot_id}",
@@ -68,10 +71,6 @@ class Bot(Client):
             }
 
     async def resolve_media(self, key: str) -> tuple[str, str | None]:
-        """
-        Returns (mode, value) where mode is "default", "custom", or "none".
-        Falls back to self._cfg / _DEFAULTS when in "default" mode.
-        """
         fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
         try:
             entry = await self.db.get_media_entry(key, fallback_default=fallback)
@@ -80,9 +79,6 @@ class Bot(Client):
             return ("default", fallback) if fallback else ("none", None)
 
     async def resolve_text(self, key: str) -> str:
-        """
-        Returns the active text for a per-bot text key ("default" or "custom").
-        """
         fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
         try:
             entry = await self.db.get_text_entry(key, fallback_default=fallback)
@@ -126,8 +122,9 @@ class Bot(Client):
         try:
             db_channel = await self.get_chat(self.channel_id)
             self.db_channel = db_channel
-            test = await self.send_message(chat_id=db_channel.id, text="Test Message")
-            await test.delete()
+            # L8 FIX: just verify we can read the channel; don't post a test
+            # message every restart (noise + permission requirement).
+            _ = db_channel.id
         except Exception as e:
             self.LOGGER(__name__).warning(e)
             self.LOGGER(__name__).warning(
@@ -136,7 +133,6 @@ class Bot(Client):
                 f"Current Value: {self.channel_id}"
             )
             self.LOGGER(__name__).info("\nBot Stopped. Join https://t.me/SSbotz_Support")
-            # Only THIS bot fails: disconnect it and let main.py carry on with the others.
             try:
                 await super().stop()
             except Exception:
@@ -164,5 +160,9 @@ class Bot(Client):
             pass
 
     async def stop(self, *args):
-        await super().stop()
-        self.LOGGER(__name__).info(f"[{self.bot_id}] Bot stopped.")
+        # L7 FIX: guard against double-stop (start() may have already stopped)
+        try:
+            await super().stop()
+            self.LOGGER(__name__).info(f"[{self.bot_id}] Bot stopped.")
+        except Exception as e:
+            self.LOGGER(__name__).debug(f"[{self.bot_id}] stop ignored: {e}")
