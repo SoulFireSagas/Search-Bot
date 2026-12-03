@@ -673,7 +673,7 @@ async def request_command(client: Bot, message: Message):
         )
 
 
-@Bot.on_message(filters.private & filters.text)
+@Bot.on_message(filters.private & filters.text, group=5)
 async def fallback_text_handler(client: Bot, message: Message):
     uid = message.from_user.id
     if uid == OWNER_ID or await client.db.admin_exist(uid):
@@ -689,7 +689,7 @@ async def fallback_text_handler(client: Bot, message: Message):
     await message.reply(fb_text, quote=True)
 
 
-@Bot.on_message(filters.private & ~filters.text & ~filters.service)
+@Bot.on_message(filters.private & ~filters.text & ~filters.service, group=5)
 async def fallback_media_handler(client: Bot, message: Message):
     uid = message.from_user.id
     if uid == OWNER_ID or await client.db.admin_exist(uid):
