@@ -4,6 +4,7 @@ import re
 from pyrogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 
 from bot import Bot
+from plugins.waiter import signal_done
 from config import OWNER_ID, _DEFAULTS
 from plugins.panel import (
     PANEL_KEYS, PANEL_PREFIXES, _render_panel_by_key, _send_ban_list,
@@ -172,6 +173,12 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return await query.answer("⛔ Admin only.", show_alert=True)
     if data.startswith("fs_") and uid != OWNER_ID:
         return await query.answer("⛔ Owner only.", show_alert=True)
+
+    # ── "Done" button of /custom_batch and /gl ─────────────────
+    if data == "batch_done":
+        if signal_done(client, chat_id, uid):
+            return await query.answer("✅ Done")
+        return await query.answer("⏳ Still saving the last file — tap Done again.")
 
     # ── 1. plain panels (settings, p_*, fs_main, detail pages…) ─
     if data in PANEL_KEYS or data.startswith(PANEL_PREFIXES):
