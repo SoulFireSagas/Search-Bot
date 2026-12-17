@@ -299,4 +299,156 @@ async def _h_admin_add(client, message, text, extra):
 
 async def _h_fsub_add(client, message, text, extra):
     from pyrogram.enums import ChatMemberStatus, ChatType
-    cid = _try_int(text
+    cid = _try_int(text)
+    if cid is None or not str(cid).startswith("-100"):
+        return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
+    if await client.db.channel_exist(cid):
+        return False, "⚠️ Already exists.", "p_fsub"
+    try:
+        chat = await client.get_chat(cid)
+        if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
+            return False, "❌ Not a channel/supergroup.", "p_fsub"
+        me = await client.get_chat_member(chat.id, "me")
+        if me.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            return False, "❌ Bot must be admin there.", "p_fsub"
+    except Exception as e:
+        return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
+    await client.db.add_channel(cid)
+    return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
+
+
+def _ban_add(skip, add, back, label):
+    async def h(client, message, text, extra):
+        toks = text.split()
+        if not toks:
+            return False, "❌ No IDs given.", back
+        added = skipped = 0
+        for tok in toks:
+            uid = _valid_uid(tok)
+            if uid is None or await skip(client, uid):
+                skipped += 1
+                continue
+            await add(client, uid)
+            added += 1
+        return True, f"✅ {label} {added}, skipped {skipped}.", back
+    return h
+
+
+def _unban(list_all, remove, back, label, exists=None):
+    async def h(client, message, text, extra):
+        if text.lower() == "all":
+            for uid in await list_all(client):
+                await remove(client, uid)
+            return True, f"✅ {label} list cleared.", back
+        ids = _ids(text)
+        if not ids:
+            return False, "❌ Send <code>all</code> or user IDs.", back
+        n = 0
+        for uid in ids:
+            if exists is None or await exists(client, uid):
+                await remove(client, uid)
+                n += 1
+        return True, f"✅ {label} unbanned {n}.", back
+    return h
+
+
+async def _is_protected(client, uid):
+    return (uid == OWNER_ID or await client.db.admin_exist(uid)
+            or await client.db.ban_user_exist(uid))
+
+
+async def _is_privileged_anywhere(user_id: int) -> bool:
+    if user_id == OWNER_ID:
+        return True
+    if user_id in (await global_list_admins()):
+        return True
+    return False
+
+
+async def _h_fs_admin_add(client, message, text, extra):
+    uid = _valid_uid(text)
+    if uid is None:
+        return False, "❌ Invalid user ID.", "fs_admin"
+    await global_add_admin(uid)
+    return True, f"✅ Global admin <code>{uid}</code> added.", "fs_admin"
+
+
+async def _h_max_btn(client, message, text, extra):
+    n = _try_int(text)
+    if n is None or n < 1 or n > 50:
+        return False, "❌ Send a number 1–50.", "p_search"
+    await client.db.set_max_btn(n)
+    return True, f"✅ Max buttons: <code>{n}</code>.", "p_search"
+
+
+async def _h_fsub_bot_add(client, message, text, extra):
+    uname = text.strip().lstrip("@")
+    if not uname or " " in uname:
+        return False, "❌ Invalid username.", "p_search"
+    cur = await client.db.get_fsub_bots()
+    if uname in cur:
+        return False, f"⚠️ @{uname} already added.", "p_search"
+    await client.db.add_fsub_bot(uname)
+    return True, f"✅ Added @{uname}.", "p_search"
+
+
+async def _h_del_time(client, message, text, extra):
+    n = _try_int(text)
+    if n is None or n < 0 or n > 79200:
+        return False, "❌ Send 0–79200 seconds (0 = off).", "p_search"
+    await client.db.set_del_time(n)
+    return True, (f"✅ Auto-delete: <code>{n}s</code> ({get_exp_time(n)})." if n > 0
+                  else "✅ Auto-delete disabled."), "p_search"
+
+
+_PENDING = {
+    "admin_add":     _h_admin_add,
+    "fsub_add":      _h_fsub_add,
+    "fs_admin_add":  _h_fs_admin_add,
+    "max_btn":       _h_max_btn,
+    "fsub_bot_add":  _h_fsub_bot_add,
+    "del_time":      _h_del_time,
+    "ban_add":       _ban_add(_is_protected,
+                              lambda c, u: c.db.add_ban_user(u), "p_bans", "Banned"),
+    "fs_ban_add":    _ban_add(lambda c, u: _is_privileged_anywhere(u),
+                              lambda c, u: global_add_ban(u), "fs_ban", "Globally banned"),
+    "unban_all":     _unban(lambda c: c.db.get_ban_users(),
+                            lambda c, u: c.db.del_ban_user(u),
+                            "p_bans", "Ban", exists=lambda c, u: c.db.ban_user_exist(u)),
+    "fs_ban_rm":     _unban(lambda c: global_list_bans(),
+                            lambda c, u: global_del_ban(u), "fs_ban", "Global ban"),
+}
+
+
+async def _process_pending(client, message, entry):
+    handler = _PENDING.get(entry["action"])
+    if not handler:
+        return False, "⚠️ Unknown action.", "settings"
+    text = (message.text or "").strip()
+    return await handler(client, message, text, entry.get("extra") or {})
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  PANEL ROUTER
+# ═══════════════════════════════════════════════════════════════════════
+_PANELS = {
+    "settings": build_main_panel,
+    "p_admin":  _admins_panel_text,
+    "p_fsub":   _fsub_panel,
+    "p_bans":   _bans_panel,
+    "p_search": _search_panel,
+    "p_stats":  _stats_panel,
+    "fs_main":  _fs_main_panel,
+    "fs_admin": _fs_admins_panel,
+    "fs_ban":   _fs_bans_panel,
+}
+PANEL_KEYS = frozenset(_PANELS)
+PANEL_PREFIXES = ()
+_PANEL_PREFIXES = {}
+
+
+async def _render_panel_by_key(client, key):
+    fn = _PANELS.get(key)
+    if fn:
+        return await fn(client)
+    return await build_main_panel(client)
