@@ -206,3 +206,26 @@ class SS_BOTZ:
         if docs:
             await self.autodel.delete_many({"_id": {"$in": [d["_id"] for d in docs]}})
         return docs
+
+
+    # ── search modes ─────────────────────────────────────────────────────
+    async def get_hyper_mode(self):
+        doc = await self._get_settings()
+        return bool(doc.get("search", {}).get("hyper_mode", False))
+    
+    async def set_hyper_mode(self, enable: bool):
+        await self._set_settings({"search.hyper_mode": bool(enable)})
+    
+    async def get_single_button(self):
+        doc = await self._get_settings()
+        return bool(doc.get("search", {}).get("single_button", True))
+    
+    async def set_single_button(self, enable: bool):
+        await self._set_settings({"search.single_button": bool(enable)})
+    
+    async def get_max_btn(self):
+        doc = await self._get_settings()
+        return int(doc.get("search", {}).get("max_btn", 10))
+    
+    async def set_max_btn(self, n: int):
+        await self._set_settings({"search.max_btn": int(n)})
