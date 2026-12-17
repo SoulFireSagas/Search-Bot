@@ -109,6 +109,9 @@ async def _admins_panel_text(client):
 # ── fsub ────────────────────────────────────────────────────────────
 async def _fsub_panel(client):
     channels = await client.db.show_channels()
+    enabled = await client.db.get_fs_enabled()
+    timer = await client.db.get_fs_timer()
+
     if not channels:
         body = "<i>— no channels —</i>"
     else:
@@ -122,19 +125,30 @@ async def _fsub_panel(client):
             except Exception:
                 lines.append(f"⚠️ <code>{cid}</code> (unavailable)")
         body = "\n".join(lines)
+
+    timer_txt = (
+        f"<code>{timer}s</code> ({get_exp_time(timer)})" if timer > 0
+        else "<code>0s</code> (never expires)"
+    )
+
     text = (
         f"<b>📢 Fᴏʀᴄᴇ-Sᴜʙ ({len(channels)})</b>\n\n"
         f"<blockquote expandable>{body}</blockquote>\n\n"
-        f"🟢 Rᴇǫᴜᴇsᴛ ON · 🔴 Rᴇǫᴜᴇsᴛ OFF"
+        f"🟢 Rᴇǫᴜᴇsᴛ ON · 🔴 Rᴇǫᴜᴇsᴛ OFF\n\n"
+        f"<b>Force-Sub:</b> {'✅ ON' if enabled else '❌ OFF'}\n"
+        f"<b>Invite Timer:</b> {timer_txt}"
     )
     kb = [
         [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_fsub_add"),
          InlineKeyboardButton("➖ Rᴇᴍ", callback_data="p_fsub_rm"),
          InlineKeyboardButton("🔀 Mᴏᴅᴇ", callback_data="p_fsub_mode")],
+        [InlineKeyboardButton(
+            "❌ Oꜰꜰ Fsᴜʙ" if enabled else "✅ Oɴ Fsᴜʙ",
+            callback_data="tog_fs_enabled")],
+        [InlineKeyboardButton("⏱ Iɴᴠɪᴛᴇ Tɪᴍᴇʀ", callback_data="p_fs_timer")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
-
 
 # ── bans ────────────────────────────────────────────────────────────
 async def _bans_panel(client):
@@ -316,6 +330,13 @@ async def _h_fsub_add(client, message, text, extra):
     await client.db.add_channel(cid)
     return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
 
+async def _h_fs_timer(client, message, text, extra):
+    n = _try_int(text)
+    if n is None or n < 0 or n > 79200:
+        return False, "❌ Send 0–79200 seconds (0 = no expiry).", "p_fsub"
+    await client.db.set_fs_timer(n)
+    return True, (f"✅ Invite timer: <code>{n}s</code> ({get_exp_time(n)})." if n > 0
+                  else "✅ Invite timer disabled (no expiry)."), "p_fsub"
 
 def _ban_add(skip, add, back, label):
     async def h(client, message, text, extra):
@@ -435,6 +456,7 @@ _PANELS = {
     "settings": build_main_panel,
     "p_admin":  _admins_panel_text,
     "p_fsub":   _fsub_panel,
+    "fs_timer": _h_fs_timer,
     "p_bans":   _bans_panel,
     "p_search": _search_panel,
     "p_stats":  _stats_panel,
