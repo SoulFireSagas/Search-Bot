@@ -3,20 +3,10 @@ import time
 import logging
 
 from database.mongo import get_client
-from config import (
-    DB_URI, DB_NAME, _DEFAULTS, MEDIA_KEYS, TEXT_KEYS,
-    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
-)
+from config import DB_URI, DB_NAME
 
-
-DEFAULT_AUTO_DELETE_TIMER = 300
-DEFAULT_FS_EXPIRY_TIMER   = 600
-
-# Settings/admins/fsub docs are cached in memory for this many seconds.
-# Every write through this class clears the cache immediately.
 CACHE_TTL = 30
-
-_REGISTRY = {}   # bot_id -> SS_BOTZ  (so /fsettings writes hit the live cache)
+_REGISTRY = {}
 
 
 def get_db(bot_id: str):
@@ -26,13 +16,10 @@ def get_db(bot_id: str):
     return db
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  MAIN DB CLASS  (per-bot — pass bot_id at construction)
-# ═══════════════════════════════════════════════════════════════════════
 class SS_BOTZ:
 
     def __init__(self, DB_URI, DB_NAME, bot_id: str):
-        self.dbclient = get_client()            # shared client
+        self.dbclient = get_client()
         self.database = self.dbclient[DB_NAME]
         self.bot_id = bot_id
 
@@ -51,9 +38,7 @@ class SS_BOTZ:
         except Exception as e:
             logging.warning(f"[{self.bot_id}] index error: {e}")
 
-    # ═════════════════════════════════════════════════════════════════
-    #  CACHE + INTERNAL HELPERS
-    # ═════════════════════════════════════════════════════════════════
+    # ── cache ────────────────────────────────────────────────────────
     async def _cached(self, doc_id: str):
         now = time.monotonic()
         hit = self._cache.get(doc_id)
@@ -75,11 +60,7 @@ class SS_BOTZ:
         )
         self._invalidate()
 
-
-
-    # ═════════════════════════════════════════════════════════════════
-    #  USER DATA
-    # ═════════════════════════════════════════════════════════════════
+    # ── users ────────────────────────────────────────────────────────
     async def present_user(self, user_id: int):
         return bool(await self.user_data.find_one({'_id': user_id}, {'_id': 1}))
 
@@ -93,10 +74,7 @@ class SS_BOTZ:
     async def del_user(self, user_id: int):
         await self.user_data.delete_one({'_id': user_id})
 
-
-    # ═════════════════════════════════════════════════════════════════
-    #  ADMINS
-    # ═════════════════════════════════════════════════════════════════
+    # ── admins ───────────────────────────────────────────────────────
     async def get_all_admins(self):
         doc = await self._cached("admins")
         return list(doc.get("ids", [])) if doc else []
@@ -116,9 +94,7 @@ class SS_BOTZ:
         )
         self._invalidate()
 
-    # ═════════════════════════════════════════════════════════════════
-    #  BANNED USERS
-    # ═════════════════════════════════════════════════════════════════
+    # ── bans ─────────────────────────────────────────────────────────
     async def ban_user_exist(self, user_id: int):
         return bool(await self.banned_user_data.find_one({'_id': user_id}, {'_id': 1}))
 
@@ -134,9 +110,7 @@ class SS_BOTZ:
         docs = await self.banned_user_data.find({}, {'_id': 1}).to_list(length=None)
         return [d['_id'] for d in docs]
 
-    # ═════════════════════════════════════════════════════════════════
-    #  FORCE-SUB CHANNELS
-    # ═════════════════════════════════════════════════════════════════
+    # ── fsub channels ────────────────────────────────────────────────
     async def show_channels(self):
         doc = await self._cached("fsub")
         return [c["_id"] for c in doc.get("channels", [])] if doc else []
@@ -185,13 +159,10 @@ class SS_BOTZ:
             return {"total": 0, "enabled": 0, "disabled": 0}
         channels = doc.get("channels", [])
         enabled = sum(1 for c in channels if c.get("mode") == "on")
-        return {
-            "total": len(channels),
-            "enabled": enabled,
-            "disabled": len(channels) - enabled,
-        }
+        return {"total": len(channels), "enabled": enabled,
+                "disabled": len(channels) - enabled}
 
-    # request sub
+    # ── request-sub ──────────────────────────────────────────────────
     async def req_user(self, channel_id: int, user_id: int):
         try:
             await self.rqst_fsub_Channel_data.update_one(
@@ -220,67 +191,7 @@ class SS_BOTZ:
     async def reqChannel_exist(self, channel_id: int):
         return await self.channel_exist(channel_id)
 
-    # ═════════════════════════════════════════════════════════════════
-    #  TIMERS  (auto-delete + fsub expiry)
-    # ═════════════════════════════════════════════════════════════════
-    async def set_del_timer(self, value: int):
-        value = int(value)
-        patch = {"del_timer": value}
-        if value > 0:
-            patch["del_timer_saved"] = value
-        await self._set_settings(patch)
-
-    async def get_del_timer(self):
-        doc = await self._get_settings()
-        return int(doc.get("del_timer", 0))
-
-    async def get_del_timer_saved(self):
-        doc = await self._get_settings()
-        return int(doc.get("del_timer_saved", DEFAULT_AUTO_DELETE_TIMER))
-
-    async def get_auto_delete_status(self):
-        return (await self.get_del_timer()) > 0
-
-    async def toggle_auto_delete(self, enable: bool):
-        if enable:
-            saved = await self.get_del_timer_saved()
-            await self._set_settings({"del_timer": saved})
-        else:
-            cur = await self.get_del_timer()
-            patch = {"del_timer": 0}
-            if cur > 0:
-                patch["del_timer_saved"] = cur
-            await self._set_settings(patch)
-
-    async def set_fs_timer(self, value: int):
-        value = int(value)
-        patch = {"forcesub_exp": value}
-        if value > 0:
-            patch["forcesub_exp_saved"] = value
-        await self._set_settings(patch)
-
-    async def get_fs_timer(self):
-        doc = await self._get_settings()
-        return int(doc.get("forcesub_exp", 0))
-
-    async def get_fs_timer_saved(self):
-        doc = await self._get_settings()
-        return int(doc.get("forcesub_exp_saved", DEFAULT_FS_EXPIRY_TIMER))
-
-    async def toggle_fs_timer(self, enable: bool):
-        if enable:
-            saved = await self.get_fs_timer_saved()
-            await self._set_settings({"forcesub_exp": saved})
-        else:
-            cur = await self.get_fs_timer()
-            patch = {"forcesub_exp": 0}
-            if cur > 0:
-                patch["forcesub_exp_saved"] = cur
-            await self._set_settings(patch)
-
-    # ═════════════════════════════════════════════════════════════════
-    #  AUTO-DELETE QUEUE  (persisted — survives restarts / sleep)
-    # ═════════════════════════════════════════════════════════════════
+    # ── auto-delete queue ────────────────────────────────────────────
     async def add_autodel(self, chat_id: int, ids: list, delay: int):
         await self.autodel.insert_one({
             "chat_id": int(chat_id),
@@ -295,4 +206,3 @@ class SS_BOTZ:
         if docs:
             await self.autodel.delete_many({"_id": {"$in": [d["_id"] for d in docs]}})
         return docs
-
