@@ -72,11 +72,15 @@ async def start_command(client: Bot, message: Message):
 
 
 async def not_joined(client: Bot, message: Message):
+    from datetime import datetime, timedelta
     temp = await message.reply("<b><i>Checking Subscription...</i></b>")
     user_id = message.from_user.id
     buttons = []
     status_lines = []
     count = 0
+    fs_timer = await client.db.get_fs_timer()
+    expire_date = datetime.now() + timedelta(seconds=fs_timer) if fs_timer > 0 else None
+
     try:
         all_channels = await client.db.show_channels()
         for idx, chat_id in enumerate(all_channels, 1):
@@ -96,13 +100,15 @@ async def not_joined(client: Bot, message: Message):
             try:
                 if mode == "on" and not data.username:
                     invite = await client.create_chat_invite_link(
-                        chat_id=chat_id, creates_join_request=True)
+                        chat_id=chat_id, creates_join_request=True,
+                        expire_date=expire_date)
                     link = invite.invite_link
                 else:
                     if data.username:
                         link = f"https://t.me/{data.username}"
                     else:
-                        invite = await client.create_chat_invite_link(chat_id=chat_id)
+                        invite = await client.create_chat_invite_link(
+                            chat_id=chat_id, expire_date=expire_date)
                         link = invite.invite_link
                 buttons.append([InlineKeyboardButton(text=name, url=link)])
                 count += 1
