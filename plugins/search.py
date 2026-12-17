@@ -280,12 +280,46 @@ async def give_filter(client: Bot, message):
         qual=parsed["quality"] or "any",
         offset=0, max_btn=max_btn,
     )
+
+    # ── no results ────────────────────────────────────────────────────
     if not files:
-        await s.edit(f"❌ No results found for <b>{parsed['display']}</b>")
+        query = parsed["display"]
+        q_enc = query.replace(" ", "+")
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton("🔍 Search on Google",
+                                 url=f"https://www.google.com/search?q={q_enc}")
+        ]])
+        await s.edit(
+            f"❌ No results found for <b>{query}</b>\n\n"
+            f"💡 <i>Check spelling and try again.</i>",
+            reply_markup=kb,
+            disable_web_page_preview=True,
+        )
+        # log to channel
+        try:
+            u = message.from_user
+            uname = f"@{u.username}" if u.username else (u.first_name or "Unknown")
+            uid = u.id if u else 0
+            await client.send_message(
+                client.channel_id,
+                f"#No_Result\n\n"
+                f"Requester: {uname}\n"
+                f"User ID: {uid}\n"
+                f"Content: {query}"
+            )
+        except Exception as e:
+            logger.warning(f"no-result log failed: {e}")
         await _auto_delete(client, message.chat.id, s, del_time)
+        await _auto_delete(client, message.chat.id, message, del_time)
         return
+
+    # ── no fsub bots configured ───────────────────────────────────────
     if not fsub_bots:
-        await s.edit("⚠️ No fsub bots configured. Admin: /settings → Search.")
+        await s.edit(
+            "⚠️ <b>File delivery is not configured.</b>\n\n"
+            "Please contact the bot admin to enable file delivery.",
+        )
+        await _auto_delete(client, message.chat.id, s, del_time)
         return
 
     user_mention = message.from_user.mention if message.from_user else "ᴀɴᴏɴʏᴍᴏᴜs"
@@ -304,7 +338,6 @@ async def give_filter(client: Bot, message):
         await _auto_delete(client, message.chat.id, message, del_time)
     except MessageNotModified:
         pass
-
 
 @Client.on_callback_query(filters.regex(r"^next\|"))
 async def next_page(client: Bot, query: CallbackQuery):
