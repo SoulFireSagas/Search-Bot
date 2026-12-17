@@ -15,19 +15,23 @@ from database.fsettings_helper import (
 
 
 _PROMPTS = {
-    "p_admin_add":  ("admin_add",  "p_admin", "<b>👤 Aᴅᴅ Aᴅᴍɪɴ</b>\n\nSend user ID."),
-    "p_fsub_add":   ("fsub_add",   "p_fsub",  "<b>📢 Aᴅᴅ Cʜᴀɴɴᴇʟ</b>\n\nSend channel ID (e.g. <code>-1001234567890</code>)."),
-    "p_ban_add":    ("ban_add",    "p_bans",  "<b>➕ Bᴀɴ</b>\n\nSend user ID(s), space-separated."),
-    "fs_admin_add": ("fs_admin_add","fs_admin","<b>👤 Aᴅᴅ Gʟᴏʙᴀʟ Aᴅᴍɪɴ</b>\n\nSend user ID."),
-    "fs_ban_add":   ("fs_ban_add", "fs_ban",   "<b>➕ Gʟᴏʙᴀʟ Bᴀɴ</b>\n\nSend user ID(s), space-separated."),
+    "p_admin_add":    ("admin_add",    "p_admin",  "<b>👤 Aᴅᴅ Aᴅᴍɪɴ</b>\n\nSend user ID."),
+    "p_fsub_add":     ("fsub_add",     "p_fsub",   "<b>📢 Aᴅᴅ Cʜᴀɴɴᴇʟ</b>\n\nSend channel ID (e.g. <code>-1001234567890</code>)."),
+    "p_ban_add":      ("ban_add",      "p_bans",   "<b>➕ Bᴀɴ</b>\n\nSend user ID(s), space-separated."),
+    "fs_admin_add":   ("fs_admin_add", "fs_admin", "<b>👤 Aᴅᴅ Gʟᴏʙᴀʟ Aᴅᴍɪɴ</b>\n\nSend user ID."),
+    "fs_ban_add":     ("fs_ban_add",   "fs_ban",    "<b>➕ Gʟᴏʙᴀʟ Bᴀɴ</b>\n\nSend user ID(s), space-separated."),
+    "p_max_btn":      ("max_btn",      "p_search", "<b>✏️ Mᴀx Bᴛɴs</b>\n\nSend a number (1–50)."),
+    "p_fsub_bot_add": ("fsub_bot_add", "p_search", "<b>➕ Aᴅᴅ FSub Bot</b>\n\nSend bot username (e.g. <code>@MyFsubBot</code>)."),
+    "p_del_time":     ("del_time",     "p_search", "<b>⏱ Dᴇʟᴇᴛᴇ Tɪᴍᴇ</b>\n\nSend seconds (<code>0</code>–<code>79200</code>). 0 = off."),
 }
 
 _REMOVERS = (
-    ("fs_rm_admin_", lambda c, t: global_del_admin(t), "Removed {}", "fs_admin"),
-    ("fs_rm_ban_",   lambda c, t: global_del_ban(t),   "Unbanned {}", "fs_ban"),
-    ("rm_admin_",    lambda c, t: c.db.del_admin(t),   "Removed {}",  "p_admin"),
-    ("rm_fsub_",     lambda c, t: c.db.rem_channel(t), "Removed {}",  "p_fsub"),
-    ("rm_ban_",      lambda c, t: c.db.del_ban_user(t), "Unbanned {}", "p_bans"),
+    ("fs_rm_admin_", lambda c, t: global_del_admin(t),    "Removed {}",   "fs_admin"),
+    ("fs_rm_ban_",   lambda c, t: global_del_ban(t),      "Unbanned {}",  "fs_ban"),
+    ("rm_admin_",    lambda c, t: c.db.del_admin(t),      "Removed {}",   "p_admin"),
+    ("rm_fsub_",     lambda c, t: c.db.rem_channel(t),    "Removed {}",   "p_fsub"),
+    ("rm_fsubbot_",  lambda c, t: c.db.remove_fsub_bot(t),"Removed @{}",  "p_search"),
+    ("rm_ban_",      lambda c, t: c.db.del_ban_user(t),   "Unbanned {}",  "p_bans"),
 )
 
 
@@ -138,11 +142,15 @@ async def cb_handler(client: Bot, query: CallbackQuery):
 
     for prefix, remover, toast, panel in _REMOVERS:
         if data.startswith(prefix):
+            target = data[len(prefix):]
             try:
-                target = int(data[len(prefix):])
+                target = int(target)
             except ValueError:
+                pass  # string username for rm_fsubbot_
+            try:
+                await remover(client, target)
+            except Exception:
                 return await query.answer()
-            await remover(client, target)
             await query.answer(toast.format(target))
             return await _show(query, client, panel)
 
@@ -220,5 +228,35 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         await client.db.set_channel_mode(cid, mode)
         await query.answer(f"Mode: {mode.upper()}")
         return await _show(query, client, "p_fsub")
+
+    if data == "tog_search_mode":
+        cur = await client.db.get_search_mode()
+        new = "link" if cur == "button" else "button"
+        await client.db.set_search_mode(new)
+        await query.answer(f"Mode: {new.upper()}")
+        return await _show(query, client, "p_search")
+
+    if data == "tog_filter_mode":
+        cur = await client.db.get_filter_mode()
+        order = ["no_filter", "filter", "multi_filter"]
+        nxt = order[(order.index(cur) + 1) % len(order)]
+        await client.db.set_filter_mode(nxt)
+        await query.answer(f"Filter: {nxt.upper()}")
+        return await _show(query, client, "p_search")
+
+    if data == "p_fsub_bot_rm":
+        items = [f"@{x}" for x in await client.db.get_fsub_bots()]
+        if not items:
+            return await safe_edit(query, "<b>FSub Bots</b>\n\n<i>Empty.</i>",
+                                   back_kb("p_search"))
+        rows = []
+        for x in items:
+            uname = x.lstrip("@")
+            rows.append([InlineKeyboardButton(f"➖ {x}",
+                                              callback_data=f"rm_fsubbot_{uname}")])
+        rows.append([InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="p_search")])
+        return await safe_edit(query,
+                               f"<b>FSub Bots ({len(items)})</b>\n\nTap:",
+                               InlineKeyboardMarkup(rows))
 
     return await query.answer()
