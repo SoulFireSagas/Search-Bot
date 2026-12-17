@@ -172,7 +172,7 @@ async def _send_fallback(client, message):
 async def fallback_text_handler(client, message):
     text = (message.text or "").strip()
     if text.startswith("/") and (text[1:].split() or [""])[0].split("@")[0].lower() in {
-        "start", "help", "search"
+        "start", "help", "search", "request"
     }:
         return
     await _send_fallback(client, message)
@@ -201,7 +201,7 @@ async def fsettings_cmd(client: Bot, message: Message):
 
 
 @Bot.on_message(filters.private & (filters.text | filters.photo) & ~filters.command([
-    "start", "help", "settings", "fstgs", "search",
+    "start", "help", "settings", "fstgs", "search", "request",
     "broadcast", "pbroadcast", "dbroadcast", "fbroadcast", "fdbroadcast",
 ]))
 async def pending_input_handler(client: Bot, message: Message):
