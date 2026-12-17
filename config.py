@@ -11,95 +11,21 @@ def _int(name: str, default: int = 0) -> int:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PER-BOT DEFAULTS  (override any of them with <NAME>_<N> env variables)
+#  BOTS  — bot1 … botN, read from TG_BOT_TOKEN_N / CHANNEL_ID_N
+#  (CHANNEL_ID_N is optional — search bot has no DB channel)
 # ═══════════════════════════════════════════════════════════════════════
-_DEFAULTS = {
-    "start_pic":     "img/start.png",
-    "force_pic":     "img/fsub.png",
-    "shortener_pic": "img/shortner.jpg",
-
-    "short_msg": (
-        "<b>📊 ʜᴇʏ ʙʀᴏ/ꜱɪꜱ,\n\n‼️ ɢᴇᴛ ᴀʟʟ ꜰɪʟᴇꜱ ɪɴ ᴀ ꜱɪɴɢʟᴇ ʟɪɴᴋ ‼️\n\n"
-        "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ..</b>"
-    ),
-    "non_short_msg": (
-        "⌯ ʏᴏᴜʀ ʟɪɴᴋ ɪꜱ ʀᴇᴀᴅʏ, ᴋɪɴᴅʟʏ ᴄʟɪᴄᴋ ᴏɴ ᴏᴘᴇɴ ʟɪɴᴋ ʙᴜᴛᴛᴏɴ.."
-    ),
-    "start_msg": (
-        "<b>◈ ʜᴇʏ!!, {mention} ~\n\n"
-        "<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ "
-        "ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>"
-    ),
-    "force_msg": (
-        "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n"
-        "<b>ʏᴏᴜʀ ғɪʟᴇ ɪꜱ ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋꜱ ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ "
-        "ꜱᴜʙꜱᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟꜱ ʏᴇᴛ, ꜱᴜʙꜱᴄʀɪʙᴇ ɴᴏᴡ "
-        "ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇꜱ.</b>"
-    ),
-    "fallback_msg": (
-        "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ᴊᴏɪɴ - @AdultsArcBot</blockquote></b>"
-    ),
-    "about_txt": (
-        "<b><i>ᴀʙᴏᴜᴛ ᴜs...\n\n"
-        "‣ ᴍᴀᴅᴇ ғᴏʀ : @Adults_Arc\n"
-        "‣ ᴏᴡɴᴇʀ : @AdultsArcBot\n"
-        "‣ ᴘᴏᴡᴇʀᴇᴅ ʙʏ : @FP_Networks\n"
-        "‣ ᴅᴇᴠᴇʟᴏᴘᴇʀ : @Adults_Arc\n\n"
-        "ᴀᴅɪᴏs !!</i></b>"
-    ),
-    "help_txt": (
-        "<b>📖 ʜᴇʟᴘ...\n\n"
-        "• /start — start the bot\n"
-        "• /profile — your premium status and plan\n"
-        "• /request &lt;name&gt; — request content (premium only)\n"
-        "• /help — this list</b>"
-    ),
-}
-
-MEDIA_KEYS = ("start_pic", "force_pic", "shortener_pic")
-TEXT_KEYS = (
-    "start_msg",
-    "force_msg",
-    "short_msg",
-    "non_short_msg",
-    "fallback_msg",
-    "about_txt",
-    "help_txt",
-)
-
-# env-variable prefix for each per-bot text/picture setting
-_ENV_NAMES = {
-    "start_pic":     "START_PIC",
-    "force_pic":     "FORCE_PIC",
-    "shortener_pic": "SHORTENER_PIC",
-    "short_msg":     "SHORT_MSG",
-    "non_short_msg": "NON_SHORT_MSG",
-    "start_msg":     "START_MSG",
-    "force_msg":     "FORCE_MSG",
-    "fallback_msg":  "FALLBACK_MSG",
-    "about_txt":     "ABOUT_TXT",
-    "help_txt":      "HELP_TXT",
-}
-
-
 def _bot_cfg(n: int) -> dict:
-    cfg = {
+    return {
         "bot_id":     f"bot{n}",
         "token":      os.environ.get(f"TG_BOT_TOKEN_{n}", "").strip(),
         "channel_id": _int(f"CHANNEL_ID_{n}"),
     }
-    for key, env in _ENV_NAMES.items():
-        cfg[key] = os.environ.get(f"{env}_{n}", _DEFAULTS[key])
-    return cfg
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  BOTS  — bot1 … botN, read from TG_BOT_TOKEN_N / CHANNEL_ID_N.
-# ═══════════════════════════════════════════════════════════════════════
 MAX_BOTS = _int("MAX_BOTS", 10)
 BOTS = [
     c for c in (_bot_cfg(n) for n in range(1, MAX_BOTS + 1))
-    if c["token"] or c["channel_id"]
+    if c["token"]
 ]
 
 
@@ -109,25 +35,79 @@ BOTS = [
 APP_ID        = _int("APP_ID")
 API_HASH      = os.environ.get("API_HASH", "").strip()
 
-OWNER         = os.environ.get("OWNER", "AdultsArcBot")
+OWNER         = os.environ.get("OWNER", "Admin")
 OWNER_ID      = _int("OWNER_ID")
 
 PORT          = os.environ.get("PORT", "5000")
-#PING_URL      = os.environ.get("PING_URL", "").strip()   # M4: keep-alive target
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
-DB_NAME       = os.environ.get("DATABASE_NAME", "ALYA-ARC")
+DB_NAME       = os.environ.get("DATABASE_NAME", "search_bot")
 
-BAN_SUPPORT    = os.environ.get("BAN_SUPPORT", "https://t.me/AdultsArcBot")
 TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 20)
 
-# main.py refuses to start while any of these is empty
+# ═══════════════════════════════════════════════════════════════════════
+#  COMMON PICS & TEXTS  (env — same for all bots)
+# ═══════════════════════════════════════════════════════════════════════
+START_PIC = os.environ.get("START_PIC", "img/start.png")
+FORCE_PIC = os.environ.get("FORCE_PIC", "img/fsub.png")
+
+START_MSG = os.environ.get(
+    "START_MSG",
+    "<b>◈ ʜᴇʏ!!, {mention} ~\n\n"
+    "<blockquote>ʟᴏᴠᴇ ᴄᴏʀɴ? ɪ ᴀᴍ ᴍᴀᴅᴇ ᴛᴏ ʜᴇʟᴘ ʏᴏᴜ "
+    "ᴛᴏ ғɪɴᴅ ᴡʜᴀᴛ ʏᴏᴜ'ʀᴇ ʟᴏᴏᴋɪɴɢ ꜰᴏʀ.</blockquote></b>",
+)
+FORCE_MSG = os.environ.get(
+    "FORCE_MSG",
+    "<blockquote>◈ ʜᴇʏ {mention} ×</blockquote>\n\n"
+    "<b>ʏᴏᴜʀ ғɪʟᴇ ɪꜱ ʀᴇᴀᴅʏ ‼️ ʟᴏᴏᴋꜱ ʟɪᴋᴇ ʏᴏᴜ ʜᴀᴠᴇɴ'ᴛ "
+    "ꜱᴜʙꜱᴄʀɪʙᴇᴅ ᴛᴏ ᴏᴜʀ ᴄʜᴀɴɴᴇʟꜱ ʏᴇᴛ, ꜱᴜʙꜱᴄʀɪʙᴇ ɴᴏᴡ "
+    "ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇꜱ.</b>",
+)
+FALLBACK_MSG = os.environ.get(
+    "FALLBACK_MSG",
+    "<b><blockquote>ғᴏʀ ᴍᴏʀᴇ ɪɴꜰᴏ ᴊᴏɪɴ - @YourChannel</blockquote></b>",
+)
+ABOUT_TXT = os.environ.get("ABOUT_TXT", "<b>ᴀʙᴏᴜᴛ ᴜs…</b>")
+HELP_TXT  = os.environ.get(
+    "HELP_TXT",
+    "<b>📖 ʜᴇʟᴘ\n\n• /start — start the bot\n• /search &lt;query&gt; — search files\n"
+    "• /help — this list</b>",
+)
+
+BAN_SUPPORT = os.environ.get("BAN_SUPPORT", "https://t.me/YourSupport")
+
+# ═══════════════════════════════════════════════════════════════════════
+#  ROUND-ROBIN FSUB BOTS  (for deep links)
+# ═══════════════════════════════════════════════════════════════════════
+# e.g. FSUB_BOTS=@fsub_a,@fsub_b,@fsub_c
+FSUB_BOTS = [
+    x.strip() for x in os.environ.get("FSUB_BOTS", "").split(",") if x.strip()
+]
+
+# ═══════════════════════════════════════════════════════════════════════
+#  SEARCH INDEX (shared file DB — read-only)
+# ═══════════════════════════════════════════════════════════════════════
+FILE_URIS = []
+for i in range(1, 11):
+    uri = os.environ.get(f"FILE_URI_{i}", "").strip()
+    if uri:
+        FILE_URIS.append(uri)
+FILE_DB_NAME = os.environ.get("FILE_DB_NAME", "index_bot").strip()
+FILE_COLLECTION_NAME = os.environ.get("FILE_COLLECTION_NAME", "indexed_files").strip()
+
+RESULTS_PER_PAGE = _int("RESULTS_PER_PAGE", 10)
+MAX_RESULTS      = _int("MAX_RESULTS", 200)
+MIN_QUERY_LENGTH = _int("MIN_QUERY_LENGTH", 2)
+
+# ═══════════════════════════════════════════════════════════════════════
+#  REQUIRED SETTINGS
+# ═══════════════════════════════════════════════════════════════════════
 REQUIRED_SETTINGS = {
     "APP_ID": APP_ID,
     "API_HASH": API_HASH,
     "OWNER_ID": OWNER_ID,
     "DATABASE_URL": DB_URI,
 }
-
 
 # ═══════════════════════════════════════════════════════════════════════
 #  LOGGING
