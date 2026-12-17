@@ -270,3 +270,24 @@ class SS_BOTZ:
 
     async def set_del_time(self, seconds: int):
         await self._set_settings({"del_time": max(0, int(seconds))})
+        
+
+    # ── force-sub: on/off + invite-link expiry ───────────────────────
+    async def get_fs_enabled(self) -> bool:
+        doc = await self._get_settings()
+        return bool(doc.get("fsub", {}).get("enabled", True))
+
+    async def set_fs_enabled(self, enable: bool):
+        await self._set_settings({"fsub.enabled": bool(enable)})
+
+    async def toggle_fs_enabled(self):
+        cur = await self.get_fs_enabled()
+        await self.set_fs_enabled(not cur)
+        return not cur
+
+    async def get_fs_timer(self) -> int:
+        doc = await self._get_settings()
+        return int(doc.get("fsub", {}).get("invite_expiry", 0))
+
+    async def set_fs_timer(self, seconds: int):
+        await self._set_settings({"fsub.invite_expiry": max(0, int(seconds))})
