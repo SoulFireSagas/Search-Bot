@@ -23,6 +23,7 @@ _PROMPTS = {
     "p_max_btn":      ("max_btn",      "p_search", "<b>✏️ Mᴀx Bᴛɴs</b>\n\nSend a number (1–50)."),
     "p_fsub_bot_add": ("fsub_bot_add", "p_search", "<b>➕ Aᴅᴅ FSub Bot</b>\n\nSend bot username (e.g. <code>@MyFsubBot</code>)."),
     "p_del_time":     ("del_time",     "p_search", "<b>⏱ Dᴇʟᴇᴛᴇ Tɪᴍᴇ</b>\n\nSend seconds (<code>0</code>–<code>79200</code>). 0 = off."),
+    "p_fs_timer": ("fs_timer", "p_fsub", "<b>⏱ Iɴᴠɪᴛᴇ Tɪᴍᴇʀ</b>\n\nSend seconds (0–79200). 0 = never expires."),
 }
 
 _REMOVERS = (
@@ -258,5 +259,10 @@ async def cb_handler(client: Bot, query: CallbackQuery):
         return await safe_edit(query,
                                f"<b>FSub Bots ({len(items)})</b>\n\nTap:",
                                InlineKeyboardMarkup(rows))
+
+    if data == "tog_fs_enabled":
+        new = await client.db.toggle_fs_enabled()
+        await query.answer(f"Force-Sub: {'ON' if new else 'OFF'}")
+        return await _show(query, client, "p_fsub")
 
     return await query.answer()
