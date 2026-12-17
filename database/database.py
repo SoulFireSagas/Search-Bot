@@ -207,25 +207,66 @@ class SS_BOTZ:
             await self.autodel.delete_many({"_id": {"$in": [d["_id"] for d in docs]}})
         return docs
 
+    # ═════════════════════════════════════════════════════════════════
+    #  SEARCH SETTINGS  (per-bot)
+    # ═════════════════════════════════════════════════════════════════
 
-    # ── search modes ─────────────────────────────────────────────────────
-    async def get_hyper_mode(self):
+    # ── search mode: button / link ───────────────────────────────────
+    async def get_search_mode(self) -> str:
         doc = await self._get_settings()
-        return bool(doc.get("search", {}).get("hyper_mode", False))
-    
-    async def set_hyper_mode(self, enable: bool):
-        await self._set_settings({"search.hyper_mode": bool(enable)})
-    
-    async def get_single_button(self):
+        return doc.get("search", {}).get("mode", "button")
+
+    async def set_search_mode(self, mode: str):
+        if mode not in ("button", "link"):
+            mode = "button"
+        await self._set_settings({"search.mode": mode})
+
+    # ── filter mode: no_filter / filter / multi_filter ───────────────
+    async def get_filter_mode(self) -> str:
         doc = await self._get_settings()
-        return bool(doc.get("search", {}).get("single_button", True))
-    
-    async def set_single_button(self, enable: bool):
-        await self._set_settings({"search.single_button": bool(enable)})
-    
-    async def get_max_btn(self):
+        return doc.get("search", {}).get("filter_mode", "no_filter")
+
+    async def set_filter_mode(self, mode: str):
+        if mode not in ("no_filter", "filter", "multi_filter"):
+            mode = "no_filter"
+        await self._set_settings({"search.filter_mode": mode})
+
+    # ── max buttons per page ─────────────────────────────────────────
+    async def get_max_btn(self) -> int:
         doc = await self._get_settings()
         return int(doc.get("search", {}).get("max_btn", 10))
-    
+
     async def set_max_btn(self, n: int):
-        await self._set_settings({"search.max_btn": int(n)})
+        await self._set_settings({"search.max_btn": max(1, int(n))})
+
+    # ── fsub bots (round-robin deep link targets) ────────────────────
+    async def get_fsub_bots(self) -> list:
+        doc = await self._get_settings()
+        return list(doc.get("search", {}).get("fsub_bots", []))
+
+    async def add_fsub_bot(self, username: str):
+        username = username.strip().lstrip("@")
+        if not username:
+            return
+        await self.bot_stgs.update_one(
+            {"_id": "bot_settings"},
+            {"$addToSet": {"search.fsub_bots": username}},
+            upsert=True,
+        )
+        self._invalidate()
+
+    async def remove_fsub_bot(self, username: str):
+        username = username.strip().lstrip("@")
+        await self.bot_stgs.update_one(
+            {"_id": "bot_settings"},
+            {"$pull": {"search.fsub_bots": username}},
+        )
+        self._invalidate()
+
+    # ── delete time (auto-delete) ────────────────────────────────────
+    async def get_del_time(self) -> int:
+        doc = await self._get_settings()
+        return int(doc.get("del_time", 300))
+
+    async def set_del_time(self, seconds: int):
+        await self._set_settings({"del_time": max(0, int(seconds))})
