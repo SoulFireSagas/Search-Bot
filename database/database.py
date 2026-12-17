@@ -8,15 +8,6 @@ from config import (
     SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
 )
 
-# ═══════════════════════════════════════════════════════════════════════
-#  DEFAULTS
-# ═══════════════════════════════════════════════════════════════════════
-default_verify = {
-    'is_verified': False,
-    'verified_time': 0,
-    'verify_token': "",
-    'link': "",
-}
 
 DEFAULT_AUTO_DELETE_TIMER = 300
 DEFAULT_FS_EXPIRY_TIMER   = 600
@@ -35,18 +26,6 @@ def get_db(bot_id: str):
     return db
 
 
-def new_user(id):
-    return {
-        '_id': id,
-        'verify_status': {
-            'is_verified': False,
-            'verified_time': "",
-            'verify_token': "",
-            'link': "",
-        },
-    }
-
-
 # ═══════════════════════════════════════════════════════════════════════
 #  MAIN DB CLASS  (per-bot — pass bot_id at construction)
 # ═══════════════════════════════════════════════════════════════════════
@@ -58,7 +37,6 @@ class SS_BOTZ:
         self.bot_id = bot_id
 
         self.user_data              = self.database[f'users_{bot_id}']
-        self.count_data             = self.database[f'count_{bot_id}']
         self.banned_user_data       = self.database[f'banned_user_{bot_id}']
         self.rqst_fsub_Channel_data = self.database[f'request_fsub_{bot_id}']
         self.bot_stgs               = self.database[f'bot_settings_{bot_id}']
@@ -97,79 +75,7 @@ class SS_BOTZ:
         )
         self._invalidate()
 
-    # ═════════════════════════════════════════════════════════════════
-    #  PER-BOT BYPASS TIMINGS (token_ttl & min_seconds)
-    # ═════════════════════════════════════════════════════════════════
-    async def get_bypass_cfg(self) -> dict:
-        doc = await self._get_settings()
-        bp = doc.get("bypass", {})
-        return {
-            "token_ttl": int(bp.get("token_ttl", SHORT_TOKEN_TTL)),
-            "min_seconds": int(bp.get("min_seconds", MIN_TOKEN_SECONDS)),
-        }
 
-    async def set_bypass_ttl(self, seconds: int):
-        await self._set_settings({"bypass.token_ttl": int(seconds)})
-
-    async def set_bypass_min_seconds(self, seconds: int):
-        await self._set_settings({"bypass.min_seconds": int(seconds)})
-
-    # ═════════════════════════════════════════════════════════════════
-    #  PER-BOT MEDIA & TEXTS (mode: "default" | "custom" | "none")
-    # ═════════════════════════════════════════════════════════════════
-    async def get_media_entry(self, key: str, fallback_default: str = None) -> dict:
-        if key not in MEDIA_KEYS:
-            raise ValueError(f"Unknown media key: {key}")
-        default_val = fallback_default if fallback_default is not None else _DEFAULTS.get(key, "")
-        doc = await self._get_settings()
-        entry = doc.get("media", {}).get(key)
-        if not isinstance(entry, dict):
-            return {"mode": "default", "value": default_val}
-        mode = entry.get("mode", "default")
-        if mode == "none":
-            return {"mode": "none", "value": None}
-        if mode == "custom" and entry.get("value"):
-            return {"mode": "custom", "value": entry["value"]}
-        return {"mode": "default", "value": default_val}
-
-    async def set_media_custom(self, key: str, value: str):
-        if key not in MEDIA_KEYS:
-            raise ValueError(f"Unknown media key: {key}")
-        await self._set_settings({f"media.{key}": {"mode": "custom", "value": value}})
-
-    async def set_media_default(self, key: str, default_val: str = None):
-        if key not in MEDIA_KEYS:
-            raise ValueError(f"Unknown media key: {key}")
-        val = default_val if default_val is not None else _DEFAULTS.get(key, "")
-        await self._set_settings({f"media.{key}": {"mode": "default", "value": val}})
-
-    async def set_media_none(self, key: str):
-        if key not in MEDIA_KEYS:
-            raise ValueError(f"Unknown media key: {key}")
-        await self._set_settings({f"media.{key}": {"mode": "none", "value": None}})
-
-    async def get_text_entry(self, key: str, fallback_default: str = None) -> dict:
-        if key not in TEXT_KEYS:
-            raise ValueError(f"Unknown text key: {key}")
-        default_val = fallback_default if fallback_default is not None else _DEFAULTS.get(key, "")
-        doc = await self._get_settings()
-        entry = doc.get("texts", {}).get(key)
-        if not isinstance(entry, dict):
-            return {"mode": "default", "value": default_val}
-        mode = entry.get("mode", "default")
-        if mode == "custom" and entry.get("value") is not None:
-            return {"mode": "custom", "value": entry["value"]}
-        return {"mode": "default", "value": default_val}
-
-    async def set_text_custom(self, key: str, value: str):
-        if key not in TEXT_KEYS:
-            raise ValueError(f"Unknown text key: {key}")
-        await self._set_settings({f"texts.{key}": {"mode": "custom", "value": value}})
-
-    async def set_text_default(self, key: str):
-        if key not in TEXT_KEYS:
-            raise ValueError(f"Unknown text key: {key}")
-        await self._set_settings({f"texts.{key}": {"mode": "default", "value": None}})
 
     # ═════════════════════════════════════════════════════════════════
     #  USER DATA
@@ -187,25 +93,6 @@ class SS_BOTZ:
     async def del_user(self, user_id: int):
         await self.user_data.delete_one({'_id': user_id})
 
-    # ═════════════════════════════════════════════════════════════════
-    #  VERIFY COUNT
-    # ═════════════════════════════════════════════════════════════════
-    async def set_verify_count(self, user_id: int, count: int):
-        await self.count_data.update_one(
-            {'_id': user_id}, {'$set': {'verify_count': count}}, upsert=True
-        )
-
-    async def get_verify_count(self, user_id: int):
-        u = await self.count_data.find_one({'_id': user_id})
-        return u.get('verify_count', 0) if u else 0
-
-    async def reset_all_verify_counts(self):
-        await self.count_data.update_many({}, {'$set': {'verify_count': 0}})
-
-    async def get_total_verify_count(self):
-        pipeline = [{"$group": {"_id": None, "total": {"$sum": "$verify_count"}}}]
-        r = await self.count_data.aggregate(pipeline).to_list(length=1)
-        return r[0]["total"] if r else 0
 
     # ═════════════════════════════════════════════════════════════════
     #  ADMINS
@@ -409,167 +296,3 @@ class SS_BOTZ:
             await self.autodel.delete_many({"_id": {"$in": [d["_id"] for d in docs]}})
         return docs
 
-    # ═════════════════════════════════════════════════════════════════
-    #  PROTECT CONTENT
-    # ═════════════════════════════════════════════════════════════════
-    async def get_protect_content(self):
-        doc = await self._get_settings()
-        return bool(doc.get("protect_content", True))
-
-    async def set_protect_content(self, value: bool):
-        await self._set_settings({"protect_content": bool(value)})
-
-    async def toggle_protect_content(self, enable: bool):
-        await self._set_settings({"protect_content": bool(enable)})
-
-    # ═════════════════════════════════════════════════════════════════
-    #  PREMIUM URL
-    # ═════════════════════════════════════════════════════════════════
-    async def get_premium_url(self):
-        doc = await self._get_settings()
-        return doc.get("premium_url", "https://t.me/AdultsArcBot")
-
-    async def set_premium_url(self, url: str):
-        await self._set_settings({"premium_url": url.strip()})
-
-    # ═════════════════════════════════════════════════════════════════
-    #  CAPTION
-    # ═════════════════════════════════════════════════════════════════
-    async def set_custom_caption(self, caption: str):
-        await self._set_settings({"caption.custom_caption": caption})
-
-    async def get_custom_caption(self):
-        doc = await self._get_settings()
-        return doc.get("caption", {}).get("custom_caption")
-
-    async def toggle_hide_caption(self, enable: bool):
-        await self._set_settings({"caption.hide_caption": bool(enable)})
-
-    async def get_hide_caption(self):
-        doc = await self._get_settings()
-        return bool(doc.get("caption", {}).get("hide_caption", False))
-
-    # ═════════════════════════════════════════════════════════════════
-    #  CHANNEL BUTTON
-    # ═════════════════════════════════════════════════════════════════
-    async def set_button(self, text: str, url: str):
-        await self._set_settings({"button.text": text, "button.url": url})
-
-    async def get_button(self):
-        doc = await self._get_settings()
-        btn = doc.get("button", {})
-        return {
-            "text":    btn.get("text", "Join Channel"),
-            "url":     btn.get("url", "https://t.me/example"),
-            "enabled": bool(btn.get("enabled", False)),
-        }
-
-    async def toggle_button(self, enable: bool):
-        await self._set_settings({"button.enabled": bool(enable)})
-
-    async def get_button_status(self):
-        doc = await self._get_settings()
-        return bool(doc.get("button", {}).get("enabled", False))
-
-    # ═════════════════════════════════════════════════════════════════
-    #  SHORTENER
-    # ═════════════════════════════════════════════════════════════════
-    async def set_shortner(self, api: str, url: str):
-        await self._set_settings({"shortener.api": api, "shortener.url": url})
-
-    async def get_shortner(self):
-        doc = await self._get_settings()
-        s = doc.get("shortener", {})
-        return {"api": s.get("api", "Not Set"), "url": s.get("url", "Not Set")}
-
-    async def set_shortener_cfg(self, api: str, url: str, tutorial: str = None):
-        patch = {"shortener.api": api, "shortener.url": url}
-        if tutorial is not None:
-            patch["shortener.tutorial"] = tutorial
-        await self._set_settings(patch)
-
-    async def get_shortener_cfg(self):
-        doc = await self._get_settings()
-        s = doc.get("shortener", {})
-        return {
-            "api":      s.get("api", "Not Set"),
-            "url":      s.get("url", "Not Set"),
-            "tutorial": s.get("tutorial", "Not Set"),
-            "enabled":  bool(s.get("enabled", False)),
-        }
-
-    async def toggle_shortner(self, enable: bool):
-        await self._set_settings({"shortener.enabled": bool(enable)})
-
-    async def get_shortner_status(self):
-        doc = await self._get_settings()
-        return bool(doc.get("shortener", {}).get("enabled", False))
-
-    # ═════════════════════════════════════════════════════════════════
-    #  TUTORIAL
-    # ═════════════════════════════════════════════════════════════════
-    async def set_tutorial(self, url: str):
-        await self._set_settings({"shortener.tutorial": url})
-
-    async def get_tutorial(self):
-        doc = await self._get_settings()
-        return doc.get("shortener", {}).get("tutorial", "https://t.me/example")
-
-    # ═════════════════════════════════════════════════════════════════
-    #  VERIFICATION
-    # ═════════════════════════════════════════════════════════════════
-    async def set_verification_cfg(self, api: str, url: str, tutorial: str = None):
-        patch = {"verification.api": api, "verification.url": url}
-        if tutorial is not None:
-            patch["verification.tutorial"] = tutorial
-        await self._set_settings(patch)
-
-    async def get_verification_cfg(self):
-        doc = await self._get_settings()
-        v = doc.get("verification", {})
-        return {
-            "api":      v.get("api", "Not Set"),
-            "url":      v.get("url", "Not Set"),
-            "tutorial": v.get("tutorial", "Not Set"),
-            "enabled":  bool(v.get("enabled", False)),
-            "duration": int(v.get("duration", 86400)),
-        }
-
-    async def toggle_verification(self, enable: bool):
-        await self._set_settings({"verification.enabled": bool(enable)})
-
-    async def verification_status(self):
-        doc = await self._get_settings()
-        return bool(doc.get("verification", {}).get("enabled", False))
-
-    async def set_verify_expire(self, duration: int):
-        await self._set_settings({"verification.duration": int(duration)})
-
-    async def get_verify_expire(self):
-        doc = await self._get_settings()
-        return int(doc.get("verification", {}).get("duration", 86400))
-
-    # ═════════════════════════════════════════════════════════════════
-    #  PER-USER VERIFY STATUS
-    # ═════════════════════════════════════════════════════════════════
-    async def db_verify_status(self, user_id):
-        u = await self.user_data.find_one({'_id': user_id})
-        return u.get('verify_status', default_verify.copy()) if u else default_verify.copy()
-
-    async def db_update_verify_status(self, user_id, verify):
-        await self.user_data.update_one(
-            {'_id': user_id}, {'$set': {'verify_status': verify}},
-        )
-
-    async def get_verify_status(self, user_id):
-        return await self.db_verify_status(user_id)
-
-    async def update_verify_status(self, user_id,
-                                   verify_token="", is_verified=False,
-                                   verified_time=0, link=""):
-        cur = await self.db_verify_status(user_id)
-        cur['verify_token']  = verify_token
-        cur['is_verified']   = is_verified
-        cur['verified_time'] = verified_time
-        cur['link']          = link
-        await self.db_update_verify_status(user_id, cur)
