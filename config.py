@@ -12,7 +12,6 @@ def _int(name: str, default: int = 0) -> int:
 
 # ═══════════════════════════════════════════════════════════════════════
 #  BOTS  — bot1 … botN, read from TG_BOT_TOKEN_N / CHANNEL_ID_N
-#  (CHANNEL_ID_N is optional — search bot has no DB channel)
 # ═══════════════════════════════════════════════════════════════════════
 def _bot_cfg(n: int) -> dict:
     return {
@@ -23,29 +22,25 @@ def _bot_cfg(n: int) -> dict:
 
 
 MAX_BOTS = _int("MAX_BOTS", 10)
-BOTS = [
-    c for c in (_bot_cfg(n) for n in range(1, MAX_BOTS + 1))
-    if c["token"]
-]
+BOTS = [c for c in (_bot_cfg(n) for n in range(1, MAX_BOTS + 1)) if c["token"]]
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  SHARED CONFIG  (same for all bots — do not suffix)
+#  SHARED CONFIG
 # ═══════════════════════════════════════════════════════════════════════
 APP_ID        = _int("APP_ID")
 API_HASH      = os.environ.get("API_HASH", "").strip()
-
 OWNER         = os.environ.get("OWNER", "Admin")
 OWNER_ID      = _int("OWNER_ID")
 
 PORT          = os.environ.get("PORT", "5000")
 DB_URI        = os.environ.get("DATABASE_URL", "").strip()
 DB_NAME       = os.environ.get("DATABASE_NAME", "search_bot")
-
 TG_BOT_WORKERS = _int("TG_BOT_WORKERS", 20)
 
+
 # ═══════════════════════════════════════════════════════════════════════
-#  COMMON PICS & TEXTS  (env — same for all bots)
+#  COMMON PICS & TEXTS (env — same for all bots)
 # ═══════════════════════════════════════════════════════════════════════
 START_PIC = os.environ.get("START_PIC", "img/start.png")
 FORCE_PIC = os.environ.get("FORCE_PIC", "img/fsub.png")
@@ -73,21 +68,12 @@ HELP_TXT  = os.environ.get(
     "<b>📖 ʜᴇʟᴘ\n\n• /start — start the bot\n• /search &lt;query&gt; — search files\n"
     "• /help — this list</b>",
 )
-
 BAN_SUPPORT = os.environ.get("BAN_SUPPORT", "https://t.me/YourSupport")
 
-# ═══════════════════════════════════════════════════════════════════════
-#  ROUND-ROBIN FSUB BOTS  (for deep links)
-# ═══════════════════════════════════════════════════════════════════════
-# e.g. FSUB_BOTS=@fsub_a,@fsub_b,@fsub_c
-FSUB_BOTS = [
-    x.strip() for x in os.environ.get("FSUB_BOTS", "").split(",") if x.strip()
-]
 
 # ═══════════════════════════════════════════════════════════════════════
 #  SEARCH INDEX (shared file DB — read-only)
 # ═══════════════════════════════════════════════════════════════════════
-# search backends
 FILE_URIS = []
 for i in range(1, 11):
     uri = os.environ.get(f"FILE_URI_{i}", "").strip()
@@ -96,14 +82,16 @@ for i in range(1, 11):
 FILE_DB_NAME = os.environ.get("FILE_DB_NAME", "index_bot").strip()
 FILE_COLLECTION_NAME = os.environ.get("FILE_COLLECTION_NAME", "indexed_files").strip()
 
-MAX_BTN         = _int("MAX_BTN", 10)
-HYPER_MODE      = os.environ.get("HYPER_MODE", "false").lower() in {"1","true","yes"}
-SINGLE_BUTTON   = os.environ.get("SINGLE_BUTTON", "true").lower() in {"1","true","yes"}
+# These are defaults — the actual values come from per-bot DB settings.
+MAX_BTN_DEFAULT   = _int("MAX_BTN", 10)
+DEL_TIME_DEFAULT  = _int("DEL_TIME", 300)
 
 LANGUAGES = [x.strip() for x in os.environ.get("LANGUAGES", "").split(",") if x.strip()]
 QUALITY   = [x.strip() for x in os.environ.get("QUALITY", "").split(",") if x.strip()]
 
+# Fallback fsub bot list (used only if DB has none)
 FSUB_BOTS = [x.strip() for x in os.environ.get("FSUB_BOTS", "").split(",") if x.strip()]
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  REQUIRED SETTINGS
@@ -114,6 +102,7 @@ REQUIRED_SETTINGS = {
     "OWNER_ID": OWNER_ID,
     "DATABASE_URL": DB_URI,
 }
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  LOGGING
