@@ -13,8 +13,6 @@ from config import (
     SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
 )
 from database.database import SS_BOTZ
-from database.db_premium import PremiumDB
-from database.shortlinks import ShortLinkDB
 
 
 name = """
@@ -47,72 +45,16 @@ class Bot(Client):
 
         # Per-bot DB instances (they share ONE Mongo client)
         self.db   = SS_BOTZ(DB_URI, DB_NAME, bot_id)
-        self.prem = PremiumDB(DB_URI, DB_NAME, bot_id)
-        self.sl   = ShortLinkDB(bot_id, DB_NAME)        # shortener tokens
-
         # Per-bot in-memory state
         self.pending          = {}
         self.request_log      = {}
         self.chat_data_cache  = {}
-        self.photo_cache      = {}   # local path/url -> Telegram file_id
         self.waiters          = {}   # (chat_id, user_id) -> (future, filter)
         self.fallback_log     = {}
 
         cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
         self._cfg = cfg
 
-    # ═════════════════════════════════════════════════════════════════
-    #  DYNAMIC BRANDING & BYPASS HELPERS
-    # ═════════════════════════════════════════════════════════════════
-    async def get_bypass_cfg(self) -> dict:
-        try:
-            return await self.db.get_bypass_cfg()
-        except Exception:
-            return {
-                "token_ttl": SHORT_TOKEN_TTL,
-                "min_seconds": MIN_TOKEN_SECONDS,
-            }
-
-    async def resolve_media(self, key: str) -> tuple[str, str | None]:
-        fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
-        try:
-            entry = await self.db.get_media_entry(key, fallback_default=fallback)
-            return entry.get("mode", "default"), entry.get("value")
-        except Exception:
-            return ("default", fallback) if fallback else ("none", None)
-
-    async def resolve_text(self, key: str) -> str:
-        fallback = self._cfg.get(key) or _DEFAULTS.get(key, "")
-        try:
-            entry = await self.db.get_text_entry(key, fallback_default=fallback)
-            val = entry.get("value")
-            return val if val is not None else fallback
-        except Exception:
-            return fallback
-
-    # ═════════════════════════════════════════════════════════════════
-    #  BRANDING ACCESSORS (static fallback properties)
-    # ═════════════════════════════════════════════════════════════════
-    @property
-    def start_pic(self):      return self._cfg.get("start_pic", "")
-    @property
-    def force_pic(self):      return self._cfg.get("force_pic", "")
-    @property
-    def shortener_pic(self):  return self._cfg.get("shortener_pic", "")
-    @property
-    def short_msg(self):      return self._cfg.get("short_msg", "")
-    @property
-    def non_short_msg(self):  return self._cfg.get("non_short_msg", "")
-    @property
-    def start_msg(self):      return self._cfg.get("start_msg", "")
-    @property
-    def force_msg(self):      return self._cfg.get("force_msg", "")
-    @property
-    def fallback_msg(self):   return self._cfg.get("fallback_msg", "")
-    @property
-    def about_txt(self):      return self._cfg.get("about_txt", "")
-    @property
-    def help_txt(self):       return self._cfg.get("help_txt", "")
 
     # ═════════════════════════════════════════════════════════════════
     #  LIFECYCLE
