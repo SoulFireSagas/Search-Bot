@@ -9,25 +9,12 @@ from pyrogram.enums import ParseMode
 
 from config import (
     APP_ID, API_HASH, TG_BOT_WORKERS, OWNER_ID,
-    DB_URI, DB_NAME, LOGGER, BOTS, _DEFAULTS,
-    SHORT_TOKEN_TTL, MIN_TOKEN_SECONDS,
+    DB_URI, DB_NAME, LOGGER, BOTS, FSUB_BOTS,
 )
 from database.database import SS_BOTZ
 
 
-name = """
- BY SS BOTZ
-"""
-
-
-def get_indian_time():
-    """Returns the current time in IST."""
-    ist = pytz.timezone("Asia/Kolkata")
-    return datetime.now(ist)
-
-
 class Bot(Client):
-    # H3: shared registry populated by main.py after all bots start
     _ALL_BOTS = []
 
     def __init__(self, token: str, channel_id: int, bot_id: str):
@@ -39,64 +26,31 @@ class Bot(Client):
             workers=TG_BOT_WORKERS,
             bot_token=token,
         )
-        self.LOGGER   = LOGGER
+        self.LOGGER = LOGGER
         self.channel_id = channel_id
-        self.bot_id   = bot_id
+        self.bot_id = bot_id
 
-        # Per-bot DB instances (they share ONE Mongo client)
-        self.db   = SS_BOTZ(DB_URI, DB_NAME, bot_id)
-        # Per-bot in-memory state
-        self.pending          = {}
-        self.request_log      = {}
-        self.chat_data_cache  = {}
-        self.waiters          = {}   # (chat_id, user_id) -> (future, filter)
-        self.fallback_log     = {}
+        self.db = SS_BOTZ(DB_URI, DB_NAME, bot_id)
 
-        cfg = next((c for c in BOTS if c["bot_id"] == bot_id), {})
-        self._cfg = cfg
+        # in-memory state
+        self.pending = {}
+        self.chat_data_cache = {}
+        self.fallback_log = {}
+        self.waiter = {}          # (chat_id, user_id) -> future
+        self.rr = 0               # round-robin counter for FSUB_BOTS
 
-
-    # ═════════════════════════════════════════════════════════════════
-    #  LIFECYCLE
-    # ═════════════════════════════════════════════════════════════════
     async def start(self):
         self.loop = asyncio.get_running_loop()
         await super().start()
-        self.loop = asyncio.get_running_loop()
         usr_bot_me = await self.get_me()
         self.uptime = datetime.now()
-
-        try:
-            db_channel = await self.get_chat(self.channel_id)
-            self.db_channel = db_channel
-            # L8 FIX: just verify we can read the channel; don't post a test
-            # message every restart (noise + permission requirement).
-            _ = db_channel.id
-        except Exception as e:
-            self.LOGGER(__name__).warning(e)
-            self.LOGGER(__name__).warning(
-                f"[{self.bot_id}] Make Sure bot is Admin in DB Channel, "
-                f"and Double check the CHANNEL_ID_<N> value. "
-                f"Current Value: {self.channel_id}"
-            )
-            self.LOGGER(__name__).info("\nBot Stopped. Join https://t.me/SSbotz_Support")
-            try:
-                await super().stop()
-            except Exception:
-                pass
-            raise RuntimeError(f"[{self.bot_id}] DB channel check failed") from e
-
         self.set_parse_mode(ParseMode.HTML)
         self.username = usr_bot_me.username
-
         await self.db.ensure_indexes()
-        await self.sl.ensure_indexes()
 
         self.LOGGER(__name__).info(
-            f"[{self.bot_id}] Bot @{self.username} running. "
-            f"DB channel: {self.channel_id}"
+            f"[{self.bot_id}] Bot @{self.username} running."
         )
-
         try:
             await self.send_message(
                 OWNER_ID,
@@ -107,7 +61,6 @@ class Bot(Client):
             pass
 
     async def stop(self, *args):
-        # L7 FIX: guard against double-stop (start() may have already stopped)
         try:
             await super().stop()
             self.LOGGER(__name__).info(f"[{self.bot_id}] Bot stopped.")
