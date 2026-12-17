@@ -1,45 +1,22 @@
 # plugins/panel.py
-import asyncio
 import time
-import os
-import tempfile
-import base64
-from datetime import datetime
-import aiohttp
-from pyrogram import Client, filters
+from pyrogram import Client
 from pyrogram.types import (
     Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton,
 )
 from pyrogram.errors import MessageNotModified
 
 from bot import Bot
-from config import OWNER_ID, IMGBB_API_KEY, _DEFAULTS
-from helper_func import get_exp_time, get_readable_time, admin
+from config import OWNER_ID
+from helper_func import get_exp_time, get_readable_time
 from database.fsettings_helper import (
     global_add_admin, global_del_admin, global_list_admins,
     global_add_ban, global_del_ban, global_list_bans,
-    global_add_premium, global_remove_premium, global_list_premium,
 )
 
 
 PENDING_TTL = 30
-
-_PHOTO_TARGETS = [
-    ("start_pic", "start"),
-    ("force_pic", "fsub"),
-    ("shortener_pic", "shortner"),
-]
-
-_TEXT_TARGETS = [
-    ("start_msg", "start"),
-    ("force_msg", "fsub"),
-    ("short_msg", "short"),
-    ("non_short_msg", "non_short"),
-    ("fallback_msg", "fallback"),
-    ("about_txt", "about"),
-    ("help_txt", "help"),
-]
-_TEXT_SHORT_TO_KEY = {short: key for key, short in _TEXT_TARGETS}
+BAN_SPLIT_LIMIT = 50
 
 
 def _set_pending(client, chat_id, user_id, action, extra=None, msg_id=None):
@@ -76,7 +53,6 @@ def back_kb(target, label="« ʙᴀᴄᴋ"):
 
 
 async def safe_edit(query, text, markup=None, disable_preview=True):
-    """Edit a message as text, falling back to caption for photo messages."""
     try:
         await query.message.edit_text(
             text=text, reply_markup=markup, disable_web_page_preview=disable_preview
@@ -87,9 +63,7 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
     except Exception:
         pass
     try:
-        await query.message.edit_caption(
-            caption=text, reply_markup=markup
-        )
+        await query.message.edit_caption(caption=text, reply_markup=markup)
     except MessageNotModified:
         pass
     except Exception:
@@ -97,10 +71,9 @@ async def safe_edit(query, text, markup=None, disable_preview=True):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  MAIN /settings PANEL
+#  MAIN PANEL
 # ═══════════════════════════════════════════════════════════════════════
 async def build_main_panel(client):
-    protect_on = await client.db.get_protect_content()
     text = (
         f"<b>⚙️ Bᴏᴛ Sᴇᴛᴛɪɴɢs</b> <code>({client.bot_id})</code>\n\n"
         "<blockquote>Tᴀᴘ sᴇᴄᴛɪᴏɴ ᴛᴏ ᴍᴀɴᴀɢᴇ.</blockquote>"
@@ -108,27 +81,14 @@ async def build_main_panel(client):
     kb = [
         [InlineKeyboardButton("👤 Aᴅᴍ",  callback_data="p_admin"),
          InlineKeyboardButton("📢 Fsᴜʙ", callback_data="p_fsub"),
-         InlineKeyboardButton("📝 Cᴀᴘ",  callback_data="p_caption")],
-        [InlineKeyboardButton("🔘 Bᴛɴ",   callback_data="p_button"),
-         InlineKeyboardButton("🔗 Sʜʀ",   callback_data="p_shortener"),
-         InlineKeyboardButton("✅ Vᴇʀ",   callback_data="p_verification")],
-        [InlineKeyboardButton("⏱ Dᴇʟ",   callback_data="p_autodel"),
-         InlineKeyboardButton("🚫 Bᴀɴ",   callback_data="p_bans"),
-         InlineKeyboardButton("💎 Pʀᴇᴍ",  callback_data="p_premium")],
-        [InlineKeyboardButton("🖼 Pʜᴏ",   callback_data="p_photo"),
-         InlineKeyboardButton("📄 Txᴛ",   callback_data="p_text"),
-         InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats")],
-        [InlineKeyboardButton(
-            f"🛡 Pʀᴏᴛ: {mark(protect_on)}",
-            callback_data=f"toggle_protect_{'off' if protect_on else 'on'}"),
-         InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
+         InlineKeyboardButton("🚫 Bᴀɴ",  callback_data="p_bans")],
+        [InlineKeyboardButton("📊 Sᴛᴀᴛs", callback_data="p_stats"),
+         InlineKeyboardButton("✖ Cʟᴏsᴇ",  callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  ADMINS (per-bot)
-# ═══════════════════════════════════════════════════════════════════════
+# ── admins ──────────────────────────────────────────────────────────
 async def _admins_panel_text(client):
     admins = await client.db.get_all_admins()
     body = "\n".join(f"• <code>{a}</code>" for a in admins) or "<i>— none —</i>"
@@ -145,15 +105,9 @@ async def _admins_panel_text(client):
     return text, InlineKeyboardMarkup(kb)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  FORCE-SUB
-# ═══════════════════════════════════════════════════════════════════════
+# ── fsub ────────────────────────────────────────────────────────────
 async def _fsub_panel(client):
     channels = await client.db.show_channels()
-    fs_t = await client.db.get_fs_timer()
-    fs_on = fs_t > 0
-    fs_saved = await client.db.get_fs_timer_saved()
-
     if not channels:
         body = "<i>— no channels —</i>"
     else:
@@ -167,68 +121,21 @@ async def _fsub_panel(client):
             except Exception:
                 lines.append(f"⚠️ <code>{cid}</code> (unavailable)")
         body = "\n".join(lines)
-
-    fs_detail = (
-        f"✅ ON — expires in <b>{fs_t}s</b> ({get_exp_time(fs_t)})."
-        if fs_on else
-        f"❌ OFF — never expires.\n   <i>Saved: {fs_saved}s ({get_exp_time(fs_saved)})</i>"
-    )
-
     text = (
         f"<b>📢 Fᴏʀᴄᴇ-Sᴜʙ ({len(channels)})</b>\n\n"
         f"<blockquote expandable>{body}</blockquote>\n\n"
-        f"🟢 Rᴇǫᴜᴇsᴛ ON · 🔴 Rᴇǫᴜᴇsᴛ OFF\n\n"
-        f"<b>⏳ Exᴘɪʀʏ</b>\n"
-        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(fs_on)}\n"
-        f"<b>Tɪᴍᴇʀ:</b> <code>{fs_t}s</code> (<code>{get_exp_time(fs_t)}</code>)\n\n"
-        f"{fs_detail}\n"
-        f"<b>Rᴀɴɢᴇ:</b> <code>60s</code>–<code>79200s</code></blockquote>"
+        f"🟢 Rᴇǫᴜᴇsᴛ ON · 🔴 Rᴇǫᴜᴇsᴛ OFF"
     )
-
     kb = [
         [InlineKeyboardButton("➕ Aᴅᴅ", callback_data="p_fsub_add"),
          InlineKeyboardButton("➖ Rᴇᴍ", callback_data="p_fsub_rm"),
          InlineKeyboardButton("🔀 Mᴏᴅᴇ", callback_data="p_fsub_mode")],
-        [InlineKeyboardButton(
-            "❌ Oꜰꜰ" if fs_on else "✅ Oɴ",
-            callback_data=f"toggle_fs_timer_{'off' if fs_on else 'on'}"),
-         InlineKeyboardButton("✏️ Tɪᴍᴇ", callback_data="p_fs_set")],
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  AUTO-DELETE
-# ═══════════════════════════════════════════════════════════════════════
-async def _autodel_panel(client):
-    on = await client.db.get_auto_delete_status()
-    t = await client.db.get_del_timer()
-    saved = await client.db.get_del_timer_saved()
-    detail = (
-        f"✅ ON — deleted after <b>{t}s</b> ({get_exp_time(t)})."
-        if on else
-        f"❌ OFF — never deleted.\n   <i>Saved: {saved}s ({get_exp_time(saved)})</i>"
-    )
-    text = (
-        f"<b>⏱ Aᴜᴛᴏ-Dᴇʟᴇᴛᴇ</b>\n\n"
-        f"<blockquote><b>Sᴛᴀᴛᴜs:</b> {mark(on)}\n"
-        f"<b>Tɪᴍᴇʀ:</b> <code>{t}s</code> (<code>{get_exp_time(t)}</code>)</blockquote>\n\n"
-        f"{detail}\n<b>Rᴀɴɢᴇ:</b> <code>60s</code>–<code>79200s</code>"
-    )
-    kb = [
-        [InlineKeyboardButton(
-            "❌ Oꜰꜰ" if on else "✅ Oɴ",
-            callback_data=f"toggle_auto_delete_{'off' if on else 'on'}"),
-         InlineKeyboardButton("✏️ Tɪᴍᴇ", callback_data="p_dlt_set")],
-        [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
-    ]
-    return text, InlineKeyboardMarkup(kb)
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  BANS (per-bot)
-# ═══════════════════════════════════════════════════════════════════════
+# ── bans ────────────────────────────────────────────────────────────
 async def _bans_panel(client):
     banned = await client.db.get_ban_users()
     text = (
@@ -242,9 +149,6 @@ async def _bans_panel(client):
         [InlineKeyboardButton("« ʙᴀᴄᴋ", callback_data="settings")],
     ]
     return text, InlineKeyboardMarkup(kb)
-
-
-BAN_SPLIT_LIMIT = 50
 
 
 async def _send_ban_list(client, chat_id: int, reply_to: int = None):
@@ -263,50 +167,22 @@ async def _send_ban_list(client, chat_id: int, reply_to: int = None):
             lines.append(f"{i}. {uid}  |  {name}  |  {user}")
         except Exception:
             lines.append(f"{i}. {uid}  |  (unresolved)")
-
-    if len(banned) <= BAN_SPLIT_LIMIT:
-        body = "\n".join(f"<code>{l}</code>" for l in lines)
-        return await client.send_message(
-            chat_id,
-            f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b>\n\n<blockquote expandable>{body}</blockquote>",
-            reply_to_message_id=reply_to,
-        )
-
-    # M9 FIX: write the file into the system temp dir instead of CWD
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", suffix=".txt",
-        prefix=f"banlist_{client.bot_id}_", delete=False,
-    ) as f:
-        f.write(f"Ban list — {client.bot_id} — {len(banned)} users\n")
-        f.write(f"Generated: {datetime.now().isoformat()}\n\n")
-        f.write("\n".join(lines))
-        fname = f.name
-    try:
-        await client.send_document(
-            chat_id, fname,
-            caption=f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)} users)</b>",
-            reply_to_message_id=reply_to,
-        )
-    finally:
-        try:
-            os.remove(fname)
-        except Exception:
-            pass
+    body = "\n".join(f"<code>{l}</code>" for l in lines)
+    return await client.send_message(
+        chat_id,
+        f"<b>🚫 Bᴀɴ Lɪsᴛ ({len(banned)})</b>\n\n<blockquote expandable>{body}</blockquote>",
+        reply_to_message_id=reply_to,
+    )
 
 
-
-# ═══════════════════════════════════════════════════════════════════════
-#  STATS
-# ═══════════════════════════════════════════════════════════════════════
+# ── stats ───────────────────────────────────────────────────────────
 async def _stats_panel(client):
     users = await client.db.full_userbase()
     admins = await client.db.get_all_admins()
     banned = await client.db.get_ban_users()
     channels = await client.db.show_channels()
     fsub_stats = await client.db.get_fsub_stats()
-    # M2 FIX: total_seconds() so uptime doesn't wrap at 24h
-    uptime = get_readable_time(int((datetime.now() - client.uptime).total_seconds()))
-
+    uptime = get_readable_time(int((__import__('datetime').datetime.now() - client.uptime).total_seconds()))
     text = f"""<b>📊 Bᴏᴛ Sᴛᴀᴛs</b> <code>({client.bot_id})</code>
 
 <blockquote expandable><b>⏳ Uᴘᴛɪᴍᴇ:</b> <code>{uptime}</code>
@@ -319,9 +195,7 @@ async def _stats_panel(client):
     return text, InlineKeyboardMarkup(kb)
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  /fstgs  — GLOBAL PANEL (owner only)
-# ═══════════════════════════════════════════════════════════════════════
+# ── global ──────────────────────────────────────────────────────────
 async def _fs_main_panel(client):
     text = (
         "<b>🌐 Gʟᴏʙᴀʟ Sᴇᴛᴛɪɴɢs</b>\n\n"
@@ -329,8 +203,7 @@ async def _fs_main_panel(client):
     )
     kb = [
         [InlineKeyboardButton("👤 Aᴅᴍɪɴs", callback_data="fs_admin"),
-         InlineKeyboardButton("🚫 Bᴀɴs",   callback_data="fs_ban"),
-         InlineKeyboardButton("💎 Pʀᴇᴍ",   callback_data="fs_prem")],
+         InlineKeyboardButton("🚫 Bᴀɴs",   callback_data="fs_ban")],
         [InlineKeyboardButton("✖ Cʟᴏsᴇ", callback_data="close")],
     ]
     return text, InlineKeyboardMarkup(kb)
@@ -367,21 +240,7 @@ async def _fs_bans_panel(client):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  HELPERS for global-ban skip logic (M6)
-# ═══════════════════════════════════════════════════════════════════════
-async def _is_privileged_anywhere(user_id: int) -> bool:
-    """True if the user is the owner, an admin on ANY bot, or premium on ANY bot."""
-    if user_id == OWNER_ID:
-        return True
-    if user_id in (await global_list_admins()):
-        return True
-    if user_id in (await global_list_premium()):
-        return True
-    return False
-
-
-# ═══════════════════════════════════════════════════════════════════════
-#  PENDING INPUT CONSUMER
+#  PENDING INPUT
 # ═══════════════════════════════════════════════════════════════════════
 def _valid_uid(s):
     n = _try_int(s)
@@ -392,30 +251,34 @@ def _ids(text):
     return [i for i in (_try_int(t) for t in text.split()) if i]
 
 
-def _parse_prem(text):
-    parts = text.split()
-    if len(parts) != 3:
-        return None
-    uid, val, unit = _try_int(parts[0]), _try_int(parts[1]), parts[2].lower()
-    return (uid, val, unit) if None not in (uid, val) and unit in "smhdy" and len(unit) == 1 else None
+async def _h_admin_add(client, message, text, extra):
+    uid = _valid_uid(text)
+    if uid is None:
+        return False, "❌ Invalid user ID.", "p_admin"
+    if await client.db.admin_exist(uid):
+        return False, f"⚠️ <code>{uid}</code> already admin.", "p_admin"
+    await client.db.add_admin(uid)
+    return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
 
 
-_BAD_PREM = "❌ Format: <code>user_id value unit</code> (unit: s/m/h/d/y)"
-
-
-# ---- factories for the handlers that were copy-pasted -------------------
-def _timer(setter, back, ok):
-    async def h(client, message, text, extra):
-        n = _try_int(text)
-        if n is None or n < 0:
-            return False, "❌ Send ≥ 0 seconds.", back
-        if 0 < n < 60:
-            return False, "❌ Minimum is <b>60s</b> (or 0 to disable).", back
-        if n > 79200:
-            return False, "❌ Maximum is <b>79200s</b> (22 hrs).", back
-        await getattr(client.db, setter)(n)
-        return True, ok(n), back
-    return h
+async def _h_fsub_add(client, message, text, extra):
+    from pyrogram.enums import ChatMemberStatus, ChatType
+    cid = _try_int(text)
+    if cid is None or not str(cid).startswith("-100"):
+        return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
+    if await client.db.channel_exist(cid):
+        return False, "⚠️ Already exists.", "p_fsub"
+    try:
+        chat = await client.get_chat(cid)
+        if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
+            return False, "❌ Not a channel/supergroup.", "p_fsub"
+        me = await client.get_chat_member(chat.id, "me")
+        if me.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+            return False, "❌ Bot must be admin there.", "p_fsub"
+    except Exception as e:
+        return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
+    await client.db.add_channel(cid)
+    return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
 
 
 def _ban_add(skip, add, back, label):
@@ -453,58 +316,40 @@ def _unban(list_all, remove, back, label, exists=None):
     return h
 
 
-# ---- bespoke handlers ---------------------------------------------------
-async def _h_admin_add(client, message, text, extra):
+async def _is_protected(client, uid):
+    return (uid == OWNER_ID or await client.db.admin_exist(uid)
+            or await client.db.ban_user_exist(uid))
+
+
+async def _is_privileged_anywhere(user_id: int) -> bool:
+    if user_id == OWNER_ID:
+        return True
+    if user_id in (await global_list_admins()):
+        return True
+    return False
+
+
+async def _h_fs_admin_add(client, message, text, extra):
     uid = _valid_uid(text)
     if uid is None:
-        return False, "❌ Invalid user ID.", "p_admin"
-    if await client.db.admin_exist(uid):
-        return False, f"⚠️ <code>{uid}</code> already admin.", "p_admin"
-    await client.db.add_admin(uid)
-    return True, f"✅ Admin <code>{uid}</code> added.", "p_admin"
-
-
-async def _h_fsub_add(client, message, text, extra):
-    from pyrogram.enums import ChatMemberStatus, ChatType
-    cid = _try_int(text)
-    if cid is None or not str(cid).startswith("-100"):
-        return False, "❌ Invalid channel ID (must start -100).", "p_fsub"
-    if await client.db.channel_exist(cid):
-        return False, "⚠️ Already exists.", "p_fsub"
-    try:
-        chat = await client.get_chat(cid)
-        if chat.type not in (ChatType.CHANNEL, ChatType.SUPERGROUP):
-            return False, "❌ Not a channel/supergroup.", "p_fsub"
-        me = await client.get_chat_member(chat.id, "me")
-        if me.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-            return False, "❌ Bot must be admin there.", "p_fsub"
-    except Exception as e:
-        return False, f"❌ Cannot access: <code>{e}</code>", "p_fsub"
-    await client.db.add_channel(cid)
-    return True, f"✅ Channel <code>{cid}</code> added.", "p_fsub"
-
-
+        return False, "❌ Invalid user ID.", "fs_admin"
+    await global_add_admin(uid)
+    return True, f"✅ Global admin <code>{uid}</code> added.", "fs_admin"
 
 
 _PENDING = {
-    "admin_add":   _h_admin_add,
-    "fsub_add":    _h_fsub_add,
-    "dlt_set":     _timer("set_del_timer", "p_autodel",
-                          lambda n: f"✅ Auto-delete {'ON' if n else 'OFF'} — <code>{n}s</code>."),
-    "fs_set":      _timer("set_fs_timer", "p_fsub",
-                          lambda n: "✅ F-S link expiry: " + (f"{n}s" if n else "never expire") + "."),
+    "admin_add":    _h_admin_add,
+    "fsub_add":     _h_fsub_add,
     "fs_admin_add": _h_fs_admin_add,
-    "fs_prem_add": _h_fs_prem_add,
-
-    "ban_add": _ban_add(_is_protected,
-                        lambda c, u: c.db.add_ban_user(u), "p_bans", "Banned"),
-    "fs_ban_add": _ban_add(lambda c, u: _is_privileged_anywhere(u),
-                           lambda c, u: global_add_ban(u), "fs_ban", "Globally banned"),
-
-    "unban_all": _unban(lambda c: c.db.get_ban_users(), lambda c, u: c.db.del_ban_user(u),
-                        "p_bans", "Ban", exists=lambda c, u: c.db.ban_user_exist(u)),
-    "fs_ban_rm": _unban(lambda c: global_list_bans(), lambda c, u: global_del_ban(u),
-                        "fs_ban", "Global ban"),
+    "ban_add":      _ban_add(_is_protected,
+                             lambda c, u: c.db.add_ban_user(u), "p_bans", "Banned"),
+    "fs_ban_add":   _ban_add(lambda c, u: _is_privileged_anywhere(u),
+                             lambda c, u: global_add_ban(u), "fs_ban", "Globally banned"),
+    "unban_all":    _unban(lambda c: c.db.get_ban_users(),
+                           lambda c, u: c.db.del_ban_user(u),
+                           "p_bans", "Ban", exists=lambda c, u: c.db.ban_user_exist(u)),
+    "fs_ban_rm":    _unban(lambda c: global_list_bans(),
+                           lambda c, u: global_del_ban(u), "fs_ban", "Global ban"),
 }
 
 
@@ -517,29 +362,25 @@ async def _process_pending(client, message, entry):
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  PANEL ROUTER  (must stay at the bottom: references every panel above)
+#  PANEL ROUTER
 # ═══════════════════════════════════════════════════════════════════════
 _PANELS = {
-    "settings":       build_main_panel,
-    "p_admin":        _admins_panel_text,
-    "p_fsub":         _fsub_panel,
-    "p_autodel":      _autodel_panel,
-    "p_bans":         _bans_panel,
-    "p_premium":      _premium_panel,
-    "p_stats":        _stats_panel,
-    "fs_main":        _fs_main_panel,
-    "fs_admin":       _fs_admins_panel,
-    "fs_ban":         _fs_bans_panel,
+    "settings": build_main_panel,
+    "p_admin":  _admins_panel_text,
+    "p_fsub":   _fsub_panel,
+    "p_bans":   _bans_panel,
+    "p_stats":  _stats_panel,
+    "fs_main":  _fs_main_panel,
+    "fs_admin": _fs_admins_panel,
+    "fs_ban":   _fs_bans_panel,
 }
-
 PANEL_KEYS = frozenset(_PANELS)
+PANEL_PREFIXES = ()
+_PANEL_PREFIXES = {}
 
 
 async def _render_panel_by_key(client, key):
     fn = _PANELS.get(key)
     if fn:
         return await fn(client)
-    for prefix, fn in _PANEL_PREFIXES.items():
-        if key.startswith(prefix):
-            return await fn(client, key[len(prefix):])
     return await build_main_panel(client)
