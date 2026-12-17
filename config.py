@@ -87,6 +87,7 @@ FSUB_BOTS = [
 # ═══════════════════════════════════════════════════════════════════════
 #  SEARCH INDEX (shared file DB — read-only)
 # ═══════════════════════════════════════════════════════════════════════
+# search backends
 FILE_URIS = []
 for i in range(1, 11):
     uri = os.environ.get(f"FILE_URI_{i}", "").strip()
@@ -95,9 +96,14 @@ for i in range(1, 11):
 FILE_DB_NAME = os.environ.get("FILE_DB_NAME", "index_bot").strip()
 FILE_COLLECTION_NAME = os.environ.get("FILE_COLLECTION_NAME", "indexed_files").strip()
 
-RESULTS_PER_PAGE = _int("RESULTS_PER_PAGE", 10)
-MAX_RESULTS      = _int("MAX_RESULTS", 200)
-MIN_QUERY_LENGTH = _int("MIN_QUERY_LENGTH", 2)
+MAX_BTN         = _int("MAX_BTN", 10)
+HYPER_MODE      = os.environ.get("HYPER_MODE", "false").lower() in {"1","true","yes"}
+SINGLE_BUTTON   = os.environ.get("SINGLE_BUTTON", "true").lower() in {"1","true","yes"}
+
+LANGUAGES = [x.strip() for x in os.environ.get("LANGUAGES", "").split(",") if x.strip()]
+QUALITY   = [x.strip() for x in os.environ.get("QUALITY", "").split(",") if x.strip()]
+
+FSUB_BOTS = [x.strip() for x in os.environ.get("FSUB_BOTS", "").split(",") if x.strip()]
 
 # ═══════════════════════════════════════════════════════════════════════
 #  REQUIRED SETTINGS
