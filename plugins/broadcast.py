@@ -123,7 +123,7 @@ async def _deliver(bot, uid, send, protect, auto_delete, pin, st: Stats):
 
 async def broadcast_to_bot(bot, sender, *, auto_delete=0, pin=False, on_progress=None) -> Stats:
     users = await bot.db.full_userbase()
-    protect = await bot.db.get_protect_content()
+    protect = False
     st = Stats(total=len(users))
     for idx, uid in enumerate(users, 1):
         await _deliver(bot, uid, sender, protect, auto_delete, pin, st)
