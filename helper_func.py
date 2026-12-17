@@ -60,6 +60,8 @@ async def is_sub(client: Bot, user_id: int, chat_id: int) -> bool:
 async def is_subscribed(client: Bot, user_id: int) -> bool:
     if user_id == OWNER_ID or await client.db.admin_exist(user_id):
         return True
+    if not await client.db.get_fs_enabled():
+        return True
     channels = await client.db.show_channels()
     for cid in channels:
         if not await is_sub(client, user_id, cid):
