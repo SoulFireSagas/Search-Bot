@@ -1,16 +1,9 @@
 # plugins/search.py
-# Search bot UI: buttons -> deep link to fsub bot (round-robin).
-# Reads the shared index-bot file DB (FILE_URI_1..10), fields:
-#   {_id, source, file_id, file_name, file_size, caption}
-# No inline mode. No Atlas/Text backend. No profile/force-sub here
-# (force-sub is the fsub bot's job).
-
 import asyncio
 import logging
 import math
 import re
 import time
-from collections import OrderedDict
 
 from motor.motor_asyncio import AsyncIOMotorClient
 from pyrogram import Client, filters, enums
@@ -19,14 +12,11 @@ from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQ
 
 import config
 from bot import Bot
-from utils import get_size, temp  # get_size helper (add if missing)
+from utils import get_size, temp
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Shards (FILE_URI_1..10)
-# ─────────────────────────────────────────────────────────────────────────────
 _collections = []
 _clients = []
 
@@ -40,13 +30,10 @@ if not _collections:
 
 logger.info("Search shards enabled: %d", len(_collections))
 
-# ─────────────────────────────────────────────────────────────────────────────
-# In-memory state
-# ─────────────────────────────────────────────────────────────────────────────
-BUTTONS = {}         # key -> display query string
-SEARCH_META = {}     # key -> {lang, qual}
+BUTTONS = {}
+SEARCH_META = {}
 _CACHE_MAX = 512
-RR = {}              # (chat_id, user_id) -> round-robin counter (for FSUB_BOTS)
+RR = {}
 
 
 def _remember(store, key, value):
@@ -65,47 +52,34 @@ def _update_state(key, **kwargs):
     _remember(SEARCH_META, key, st)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Query parser (title/year/language/quality)
-# ─────────────────────────────────────────────────────────────────────────────
 def parse_search_query(query):
     original = query
     year = language = quality = None
     main_title = query
-
     m = re.search(r"\b(19|20)\d{2}\b", main_title)
     if m:
         year = m.group()
         main_title = main_title.replace(year, "").strip()
-
     for q in config.QUALITY:
         if q.lower() in main_title.lower():
             quality = q.lower()
             main_title = re.sub(re.escape(q), "", main_title, flags=re.IGNORECASE).strip()
             break
-
     for lang in config.LANGUAGES:
         if lang.lower() in main_title.lower():
             language = lang.lower()
             main_title = re.sub(re.escape(lang), "", main_title, flags=re.IGNORECASE).strip()
             break
-
     main_title = re.sub(r"\s+", " ", main_title).strip()
     parts = [main_title] if main_title else []
     if year: parts.append(f"({year})")
     if language: parts.append(f"[{language.title()}]")
     if quality: parts.append(quality.upper())
     display = " ".join(parts) if parts else original
-
-    return {
-        "title": main_title, "year": year, "language": language,
-        "quality": quality, "original": original, "display": display,
-    }
+    return {"title": main_title, "year": year, "language": language,
+            "quality": quality, "original": original, "display": display}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Search — regex on file_name + caption, merge across shards
-# ─────────────────────────────────────────────────────────────────────────────
 def _build_filter(query, language=None, quality=None):
     query = (query or "").strip()
     if not query:
@@ -119,7 +93,6 @@ def _build_filter(query, language=None, quality=None):
         regex = re.compile(pat, flags=re.IGNORECASE)
     except re.error:
         regex = re.compile(re.escape(query), flags=re.IGNORECASE)
-
     base = {"$or": [{"file_name": regex}, {"caption": regex}]}
     and_parts = []
     if language and language != "any":
@@ -135,7 +108,6 @@ def _build_filter(query, language=None, quality=None):
 
 async def get_search_results(query, language=None, quality=None,
                              max_results=10, offset=0):
-    """Return (files, next_offset, total)."""
     flt = _build_filter(query, language, quality)
     fetch_limit = offset + max_results + 1
 
@@ -151,9 +123,8 @@ async def get_search_results(query, language=None, quality=None,
 
     parts = await asyncio.gather(*[_fetch(c) for c in _collections])
     merged = [d for part in parts for d in part]
-    # No created_at in the index doc — order by _id (sha1, arbitrary but stable)
     merged.sort(key=lambda d: d.get("_id", ""))
-    total = len(merged)  # approximate (capped by fetch_limit × shards)
+    total = len(merged)
     page = merged[offset:offset + max_results + 1]
     has_more = len(page) > max_results
     files = page[:max_results]
@@ -161,148 +132,130 @@ async def get_search_results(query, language=None, quality=None,
     return files, next_offset, total
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Round-robin deep link to fsub bots
-# ─────────────────────────────────────────────────────────────────────────────
-def _next_fsub(chat_id, user_id):
-    if not config.FSUB_BOTS:
+def _next_fsub_bot(chat_id, user_id, fsub_bots):
+    if not fsub_bots:
         return None
     key = (chat_id, user_id)
-    idx = RR.get(key, 0) % len(config.FSUB_BOTS)
+    idx = RR.get(key, 0) % len(fsub_bots)
     RR[key] = idx + 1
-    return config.FSUB_BOTS[idx]
+    return fsub_bots[idx]
 
 
-def _deep_link(chat_id, user_id, file_id):
-    bot = _next_fsub(chat_id, user_id)
+def _deep_link(chat_id, user_id, file_id, fsub_bots):
+    bot = _next_fsub_bot(chat_id, user_id, fsub_bots)
     if not bot:
         return None
     return f"https://t.me/{bot.lstrip('@')}?start={file_id}"
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Rendering — buttons -> deep links (no inline mode)
-# ─────────────────────────────────────────────────────────────────────────────
-def _file_link(chat_id, user_id, file):
-    fid = file.get("_id")
-    return _deep_link(chat_id, user_id, fid)
-
-
-def render_results(files, chat_id, user_id, start_num=1):
+def render_results(files, mode, chat_id, user_id, fsub_bots, start_num=1):
     if not files:
         return "<b>No results found.</b>", []
-
-    if config.HYPER_MODE:
+    if mode == "link":
         lines = []
         for num, f in enumerate(files, start=start_num):
             size = get_size(f.get("file_size", 0) or 0)
             name = f.get("file_name", "Unknown")
-            link = _file_link(chat_id, user_id, f)
-            lines.append(f"**{num}.** 📁 {size} - [{name}]({link})")
+            link = _deep_link(chat_id, user_id, f.get("_id"), fsub_bots)
+            if link:
+                lines.append(f"**{num}.** 📁 {size} - [{name}]({link})")
         return "\n".join(lines), []
-
     buttons = []
-    if config.SINGLE_BUTTON:
-        for f in files:
-            size = get_size(f.get("file_size", 0) or 0)
-            name = f.get("file_name", "Unknown")
-            link = _file_link(chat_id, user_id, f)
-            if link:
-                buttons.append([InlineKeyboardButton(f"📂[{size}] {name}", url=link)])
-    else:
-        for f in files:
-            size = get_size(f.get("file_size", 0) or 0)
-            name = f.get("file_name", "Unknown")
-            link = _file_link(chat_id, user_id, f)
-            if link:
-                buttons.append([
-                    InlineKeyboardButton(name, url=link),
-                    InlineKeyboardButton(size, url=link),
-                ])
+    for f in files:
+        size = get_size(f.get("file_size", 0) or 0)
+        name = f.get("file_name", "Unknown")
+        link = _deep_link(chat_id, user_id, f.get("_id"), fsub_bots)
+        if link:
+            buttons.append([InlineKeyboardButton(f"📂[{size}] {name}", url=link)])
     return "", buttons
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Pagination + filter buttons
-# ─────────────────────────────────────────────────────────────────────────────
-def _pagination_row(key, req, offset, total, lang, qual):
+def _filter_buttons(key, req, offset, lang, qual, filter_mode):
     row = []
-    if offset >= config.MAX_BTN:
+    if filter_mode in ("filter", "multi_filter") and config.LANGUAGES:
         row.append(InlineKeyboardButton(
-            "🔙 Back",
-            callback_data=f"next|{req}|{key}|{offset - config.MAX_BTN}|{lang}|{qual}",
-        ))
-    pages = max(1, math.ceil(total / config.MAX_BTN))
-    row.append(InlineKeyboardButton(f"{offset // config.MAX_BTN + 1}/{pages}", callback_data="p"))
-    if offset + config.MAX_BTN < total:
+            "🌐 Languages" if lang == "any" else f"✅ {lang.title()}",
+            callback_data=f"languages|{req}|{key}|{offset}"))
+    if filter_mode == "multi_filter" and config.QUALITY:
         row.append(InlineKeyboardButton(
-            "Next ⏭",
-            callback_data=f"next|{req}|{key}|{offset + config.MAX_BTN}|{lang}|{qual}",
-        ))
+            "🎥 Quality" if qual == "any" else f"✅ {qual.title()}",
+            callback_data=f"quality|{req}|{key}|{offset}"))
+    elif filter_mode == "filter" and config.QUALITY and not config.LANGUAGES:
+        row.append(InlineKeyboardButton(
+            "🎥 Quality" if qual == "any" else f"✅ {qual.title()}",
+            callback_data=f"quality|{req}|{key}|{offset}"))
     return row
 
 
-def _filter_buttons(key, req, offset, lang, qual):
-    if not config.LANGUAGES and not config.QUALITY:
-        return []
-    lang_text = "🌐 Languages" if lang == "any" else f"✅ {lang.title()}"
-    qual_text = "🎥 Quality" if qual == "any" else f"✅ {qual.title()}"
+def _pagination_row(key, req, offset, total, lang, qual, max_btn):
     row = []
-    if config.LANGUAGES:
+    if offset >= max_btn:
         row.append(InlineKeyboardButton(
-            lang_text, callback_data=f"languages|{req}|{key}|{offset}"))
-    if config.QUALITY:
+            "🔙 Back",
+            callback_data=f"next|{req}|{key}|{offset - max_btn}|{lang}|{qual}"))
+    pages = max(1, math.ceil(total / max_btn))
+    row.append(InlineKeyboardButton(f"{offset // max_btn + 1}/{pages}",
+                                    callback_data="p"))
+    if offset + max_btn < total:
         row.append(InlineKeyboardButton(
-            qual_text, callback_data=f"quality|{req}|{key}|{offset}"))
-    return [row] if row else []
+            "Next ⏭",
+            callback_data=f"next|{req}|{key}|{offset + max_btn}|{lang}|{qual}"))
+    return row
 
 
-def build_result_ui(search, files, offset, total, key, req, user_mention,
-                    time_taken, chat_id, user_id):
-    st = _state(key)
-    lang, qual = st["lang"], st["qual"]
-
-    text, buttons = render_results(files, chat_id, user_id, start_num=offset + 1)
+def build_result_ui(mode, filter_mode, files, offset, total, key, req,
+                    user_mention, time_taken, chat_id, user_id,
+                    fsub_bots, lang, qual, max_btn):
+    text, content_btns = render_results(files, mode, chat_id, user_id, fsub_bots,
+                                         start_num=offset + 1)
     cap = (
         f"<b><blockquote expandable>👋 ʜᴇʏ {user_mention},\n\n"
-        f"🍿 ʏᴏᴜʀ sᴇᴀʀᴄʜ  ⋟ {search}\n"
+        f"🍿 ʏᴏᴜʀ sᴇᴀʀᴄʜ  ⋟ {BUTTONS.get(key, '')}\n"
         f"🎯 sʜᴏᴡɴ ɪɴ  ⋟ {time_taken} sᴇᴄᴏɴᴅs</blockquote></b>"
     )
-    if config.HYPER_MODE:
+    if mode == "link":
         cap += "\n\n" + text
-    page_row = _pagination_row(key, req, offset, total, lang, qual)
-    filter_row = _filter_buttons(key, req, offset, lang, qual)
-    buttons = ([page_row] if page_row else []) + filter_row + buttons
-    buttons.append([InlineKeyboardButton("❌ Close", callback_data="c")])
-    return cap, buttons
+    rows = []
+    if filter_mode in ("filter", "multi_filter"):
+        filter_row = _filter_buttons(key, req, offset, lang, qual, filter_mode)
+        if filter_row:
+            rows.append(filter_row)
+    rows.extend(content_btns)
+    page_row = _pagination_row(key, req, offset, total, lang, qual, max_btn)
+    if page_row:
+        rows.append(page_row)
+    return cap, rows
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Core search runner
-# ─────────────────────────────────────────────────────────────────────────────
-async def _run_search(key, req, search_text, lang="any", qual="any", offset=0):
+async def _run_search(key, req, search_text, lang="any", qual="any", offset=0, max_btn=10):
     started = time.perf_counter()
     files, next_offset, total = await get_search_results(
         search_text,
         language=None if lang == "any" else lang,
         quality=None if qual == "any" else qual,
         offset=offset,
-        max_results=config.MAX_BTN,
+        max_results=max_btn,
     )
     elapsed = round(time.perf_counter() - started, 2)
     _update_state(key, lang=lang, qual=qual)
     return files, next_offset, total, elapsed
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Handlers
-# ─────────────────────────────────────────────────────────────────────────────
 def _search_filter(_, __, message):
     if not message.text or message.text.startswith("/"):
         return False
     if message.chat.type != enums.ChatType.PRIVATE:
         return True
     return message.from_user is not None and message.from_user.id not in temp.BANNED_USERS
+
+
+async def _auto_delete(client, chat_id, message, delay):
+    if delay <= 0 or not message:
+        return
+    try:
+        await client.db.add_autodel(chat_id, [message.id], delay)
+    except Exception:
+        pass
 
 
 @Client.on_message((filters.group | filters.private) & filters.text & filters.incoming
@@ -315,25 +268,40 @@ async def give_filter(client: Bot, message):
 
     s = await message.reply("<b>🔍 Searching...</b>")
     req = message.from_user.id if message.from_user else 0
+    mode = await client.db.get_search_mode()
+    filter_mode = await client.db.get_filter_mode()
+    max_btn = await client.db.get_max_btn()
+    del_time = await client.db.get_del_time()
+    fsub_bots = await client.db.get_fsub_bots()
 
     files, next_offset, total, elapsed = await _run_search(
         key, req, parsed["title"],
         lang=parsed["language"] or "any",
         qual=parsed["quality"] or "any",
-        offset=0,
+        offset=0, max_btn=max_btn,
     )
     if not files:
         await s.edit(f"❌ No results found for <b>{parsed['display']}</b>")
+        await _auto_delete(client, message.chat.id, s, del_time)
+        return
+    if not fsub_bots:
+        await s.edit("⚠️ No fsub bots configured. Admin: /settings → Search.")
         return
 
     user_mention = message.from_user.mention if message.from_user else "ᴀɴᴏɴʏᴍᴏᴜs"
     content, buttons = build_result_ui(
-        parsed["display"], files, 0, total, key, req, user_mention, elapsed,
+        mode, filter_mode, files, 0, total, key, req, user_mention, elapsed,
         chat_id=message.chat.id, user_id=req,
+        fsub_bots=fsub_bots, lang=parsed["language"] or "any",
+        qual=parsed["quality"] or "any", max_btn=max_btn,
     )
     try:
-        await s.edit(content, reply_markup=InlineKeyboardMarkup(buttons),
-                     disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+        await s.edit(content,
+                     reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+                     disable_web_page_preview=True,
+                     parse_mode=enums.ParseMode.HTML)
+        await _auto_delete(client, message.chat.id, s, del_time)
+        await _auto_delete(client, message.chat.id, message, del_time)
     except MessageNotModified:
         pass
 
@@ -351,18 +319,27 @@ async def next_page(client: Bot, query: CallbackQuery):
         return await query.answer("⚠️ Old message — search again.", show_alert=True)
 
     offset = int(offset)
+    mode = await client.db.get_search_mode()
+    filter_mode = await client.db.get_filter_mode()
+    max_btn = await client.db.get_max_btn()
+    fsub_bots = await client.db.get_fsub_bots()
+
     files, next_offset, total, elapsed = await _run_search(
-        key, req, search, lang=lang, qual=qual, offset=offset)
+        key, req, search, lang=lang, qual=qual, offset=offset, max_btn=max_btn)
     if not files:
         return await query.answer("❌ No more results", show_alert=True)
 
     content, buttons = build_result_ui(
-        search, files, offset, total, key, req, query.from_user.mention, elapsed,
+        mode, filter_mode, files, offset, total, key, req,
+        query.from_user.mention, elapsed,
         chat_id=query.message.chat.id, user_id=query.from_user.id,
+        fsub_bots=fsub_bots, lang=lang, qual=qual, max_btn=max_btn,
     )
     try:
-        await query.message.edit(content, reply_markup=InlineKeyboardMarkup(buttons),
-                                 disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+        await query.message.edit(content,
+                                 reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+                                 disable_web_page_preview=True,
+                                 parse_mode=enums.ParseMode.HTML)
         await query.answer()
     except MessageNotModified:
         await query.answer("📄 Already on this page!")
@@ -376,9 +353,7 @@ async def languages_cb(client: Bot, query: CallbackQuery):
     search = BUTTONS.get(key)
     if not search:
         return await query.answer("⚠️ Old message", show_alert=True)
-
     st = _state(key)
-    # simple list from config (no DB scan for now)
     langs = [x.lower() for x in config.LANGUAGES] or []
     if not langs:
         return await query.answer("😕 No language filters configured", show_alert=True)
@@ -408,17 +383,25 @@ async def pick_lang_cb(client: Bot, query: CallbackQuery):
     if not search:
         return await query.answer("⚠️ Old message", show_alert=True)
 
+    mode = await client.db.get_search_mode()
+    filter_mode = await client.db.get_filter_mode()
+    max_btn = await client.db.get_max_btn()
+    fsub_bots = await client.db.get_fsub_bots()
+
     files, next_offset, total, elapsed = await _run_search(
-        key, req, search, lang=lang, qual=qual, offset=0)
+        key, req, search, lang=lang, qual=qual, offset=0, max_btn=max_btn)
     if not files:
         return await query.answer("😕 No files with that language", show_alert=True)
     content, buttons = build_result_ui(
-        search, files, 0, total, key, req, query.from_user.mention, elapsed,
+        mode, filter_mode, files, 0, total, key, req, query.from_user.mention, elapsed,
         chat_id=query.message.chat.id, user_id=query.from_user.id,
+        fsub_bots=fsub_bots, lang=lang, qual=qual, max_btn=max_btn,
     )
     try:
-        await query.message.edit(content, reply_markup=InlineKeyboardMarkup(buttons),
-                                 disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+        await query.message.edit(content,
+                                 reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+                                 disable_web_page_preview=True,
+                                 parse_mode=enums.ParseMode.HTML)
         await query.answer(f"✅ Showing {lang.title() if lang != 'any' else 'all languages'}")
     except MessageNotModified:
         await query.answer("Already showing this filter")
@@ -432,7 +415,6 @@ async def quality_cb(client: Bot, query: CallbackQuery):
     search = BUTTONS.get(key)
     if not search:
         return await query.answer("⚠️ Old message", show_alert=True)
-
     st = _state(key)
     quals = [x.lower() for x in config.QUALITY] or []
     if not quals:
@@ -463,26 +445,30 @@ async def pick_qual_cb(client: Bot, query: CallbackQuery):
     if not search:
         return await query.answer("⚠️ Old message", show_alert=True)
 
+    mode = await client.db.get_search_mode()
+    filter_mode = await client.db.get_filter_mode()
+    max_btn = await client.db.get_max_btn()
+    fsub_bots = await client.db.get_fsub_bots()
+
     files, next_offset, total, elapsed = await _run_search(
-        key, req, search, lang=lang, qual=qual, offset=0)
+        key, req, search, lang=lang, qual=qual, offset=0, max_btn=max_btn)
     if not files:
         return await query.answer("😕 No files with that quality", show_alert=True)
     content, buttons = build_result_ui(
-        search, files, 0, total, key, req, query.from_user.mention, elapsed,
+        mode, filter_mode, files, 0, total, key, req, query.from_user.mention, elapsed,
         chat_id=query.message.chat.id, user_id=query.from_user.id,
+        fsub_bots=fsub_bots, lang=lang, qual=qual, max_btn=max_btn,
     )
     try:
-        await query.message.edit(content, reply_markup=InlineKeyboardMarkup(buttons),
-                                 disable_web_page_preview=True, parse_mode=enums.ParseMode.HTML)
+        await query.message.edit(content,
+                                 reply_markup=InlineKeyboardMarkup(buttons) if buttons else None,
+                                 disable_web_page_preview=True,
+                                 parse_mode=enums.ParseMode.HTML)
         await query.answer(f"✅ Showing {qual.upper() if qual != 'any' else 'all qualities'}")
     except MessageNotModified:
         await query.answer("Already showing this filter")
 
 
-@Client.on_callback_query(filters.regex(r"^c$"))
-async def close_cb(client: Bot, query: CallbackQuery):
-    try:
-        await query.message.delete()
-    except Exception:
-        pass
+@Client.on_callback_query(filters.regex(r"^p$"))
+async def page_noop(client: Bot, query: CallbackQuery):
     await query.answer()
